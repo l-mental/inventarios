@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
-import { InventoryMovement, Product, BranchTransfer } from '../types';
+import { InventoryMovement, Product, BranchTransfer, isAdminRole } from '../types';
 import { getBrandAccent } from '../data/tractorPartsCatalog';
 import {
   History,
@@ -41,8 +41,9 @@ export default function Inventory() {
     type: ''
   });
 
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const { apiFetch } = useApi();
+  const isAdmin = isAdminRole(user?.role);
 
   useEffect(() => {
     fetchData();
@@ -218,13 +219,15 @@ export default function Inventory() {
             </button>
           </div>
 
-          <button
-            onClick={() => openTransferModalFor(undefined)}
-            className="px-4 py-2.5 bg-brand hover:bg-brand/90 text-white rounded font-black uppercase tracking-widest text-[10px] shadow-md flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
-          >
-            <ArrowRightLeft className="w-4 h-4" />
-            Traspasar Sucursal
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => openTransferModalFor(undefined)}
+              className="px-4 py-2.5 bg-brand hover:bg-brand/90 text-white rounded font-black uppercase tracking-widest text-[10px] shadow-md flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap"
+            >
+              <ArrowRightLeft className="w-4 h-4" />
+              Traspasar Sucursal
+            </button>
+          )}
 
           {activeView === 'valued' && (
             <button

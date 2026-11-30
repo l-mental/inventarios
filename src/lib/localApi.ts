@@ -12,6 +12,8 @@ import {
   Quotation,
   Expense,
   BranchTransfer,
+  UserRole,
+  isAdminRole,
 } from '../types';
 
 import {
@@ -20,6 +22,93 @@ import {
 } from '../data/tractorPartsCatalog';
 
 const STORAGE_KEY = 'agrorepuestos_tractores_v1';
+const IDB_NAME = 'agrorepuestos_idb_v1';
+const IDB_STORE_NAME = 'kv_store';
+let memoryStore: LocalStore | null = null;
+let staticHydrationPromise: Promise<void> | null = null;
+
+function openIdb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || !('indexedDB' in window)) return Promise.resolve(null);
+  return new Promise(resolve => {
+    try {
+      const req = window.indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE_NAME)) {
+          db.createObjectStore(IDB_STORE_NAME);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function loadStoreFromIdb(): Promise<LocalStore | null> {
+  const db = await openIdb();
+  if (!db) return null;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readonly');
+      const req = tx.objectStore(IDB_STORE_NAME).get(STORAGE_KEY);
+      req.onsuccess = () => resolve((req.result as LocalStore) || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function saveStoreToIdb(store: LocalStore): Promise<void> {
+  const db = await openIdb();
+  if (!db) return;
+  return new Promise(resolve => {
+    try {
+      const tx = db.transaction(IDB_STORE_NAME, 'readwrite');
+      tx.objectStore(IDB_STORE_NAME).put(store, STORAGE_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+function normalizeSeedProduct(p: any, fallbackId: number): Product & { active?: number } {
+  const stockVal = Math.max(0, Number(p.stock || 0) || 0);
+  const branchStocks =
+    p.branch_stocks && typeof p.branch_stocks === 'object'
+      ? p.branch_stocks
+      : {
+          'Sucursal Central': stockVal,
+          'Sucursal Norte': 0,
+          'Sucursal Sur': 0,
+        };
+  return {
+    id: Number(p.id) || fallbackId,
+    name: String(p.name || 'REPUESTO SIN NOMBRE').trim(),
+    description: p.description || '',
+    price: Number(p.price || 0) || 0,
+    cost_price: Number(p.cost_price ?? Number(((Number(p.price || 0) || 0) * 0.65).toFixed(2))) || 0,
+    stock: stockVal,
+    min_stock: Math.max(0, Number(p.min_stock ?? 0) || 0),
+    branch_stocks: branchStocks,
+    category: String(p.category || 'GENERAL').trim(),
+    brand: p.brand || 'GENERAL',
+    oem_codes: p.oem_codes || '',
+    supplier_name: p.supplier_name || p.batch_number || 'GENERAL',
+    barcode: p.barcode || String(p.id || fallbackId),
+    batch_number: p.batch_number || p.supplier_name || 'GENERAL',
+    unit_type: p.unit_type || 'UNIDAD',
+    location_shelf: p.location_shelf ? String(p.location_shelf).trim().toUpperCase() : '',
+    location_row: p.location_row ? String(p.location_row).trim().toUpperCase() : '',
+    location_bin: p.location_bin ? String(p.location_bin).trim().toUpperCase() : '',
+    location_side: p.location_side ? String(p.location_side).trim().toUpperCase() : '',
+    active: p.active === 0 ? 0 : 1,
+  };
+}
 
 export interface LocalStore {
   users: (User & { password_plain?: string })[];
@@ -56,8 +145,9 @@ function createInitialStore(): LocalStore {
   const today = nowIso.split('T')[0];
 
   const users: (User & { password_plain?: string })[] = [
-    { id: 1, username: 'admin', full_name: 'Administrador Sistema', role: 'Admin', role_id: 1, password_plain: 'admin123' },
-    { id: 2, username: 'vendedor', full_name: 'Carlos Vendedor', role: 'Vendedor', role_id: 2, password_plain: 'vendedor123' }
+    { id: 1, username: 'admin', full_name: 'Administrador Principal', role: 'Admin', role_id: 1, password_plain: 'admin123' },
+    { id: 2, username: 'vendedor', full_name: 'Carlos Vendedor', role: 'Vendedor', role_id: 2, password_plain: 'vendedor123' },
+    { id: 3, username: 'admin2', full_name: 'Administrador Secundario', role: 'Admin2', role_id: 3, password_plain: 'admin123' }
   ];
 
   const customers: Customer[] = [
@@ -201,7 +291,7 @@ function createInitialStore(): LocalStore {
     settings: {
       company_name: 'AgroPartes Tractores S.R.L.',
       company_nit: '1028495021',
-      currency: 'Bs',
+      currency: 'USD',
       phone: '77889900',
       address: 'Av. Agrícola Km 4, Zona Talleres Maquinaria Pesada',
       tax_percentage: '13',
@@ -211,47 +301,119 @@ function createInitialStore(): LocalStore {
   };
 }
 
+function normalizeParsedStore(parsed: any): LocalStore {
+  if (!Array.isArray(parsed.branch_transfers)) {
+    parsed.branch_transfers = [];
+  }
+  if (!parsed.settings) parsed.settings = {};
+  parsed.settings.currency = 'USD';
+  if (!parsed.settings.exchange_rate) parsed.settings.exchange_rate = '6.96';
+  if (!parsed.settings.company_website) parsed.settings.company_website = 'www.agropartestractores.com';
+  parsed.products.forEach((p: any) => {
+    if (p.min_stock === undefined || p.min_stock === null) p.min_stock = 0;
+    if (!p.branch_stocks) {
+      const central = Math.ceil((p.stock || 0) * 0.7);
+      const norte = Math.max(0, (p.stock || 0) - central);
+      p.branch_stocks = {
+        'Sucursal Central': central,
+        'Sucursal Norte': norte,
+        'Sucursal Sur': 0,
+      };
+    }
+  });
+  if (!parsed.users.some((u: any) => u.role === 'Admin2' || u.username === 'admin2')) {
+    const nextUid = parsed.users.reduce((m: number, u: any) => Math.max(m, Number(u.id || 0)), 0) + 1;
+    parsed.users.push({
+      id: nextUid,
+      username: 'admin2',
+      full_name: 'Administrador Secundario',
+      role: 'Admin2',
+      role_id: 3,
+      password_plain: 'admin123',
+    });
+  }
+  return parsed as LocalStore;
+}
+
 export function getStore(): LocalStore {
+  if (memoryStore) return memoryStore;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.users) && Array.isArray(parsed.products)) {
-        if (!Array.isArray(parsed.branch_transfers)) {
-          parsed.branch_transfers = [];
-        }
-        if (!parsed.settings) parsed.settings = {};
-        if (!parsed.settings.exchange_rate) parsed.settings.exchange_rate = '6.96';
-        if (!parsed.settings.company_website) parsed.settings.company_website = 'www.agropartestractores.com';
-        parsed.products.forEach((p: any) => {
-          if (p.min_stock === undefined || p.min_stock === null) p.min_stock = 0;
-          if (!p.branch_stocks) {
-            const central = Math.ceil((p.stock || 0) * 0.7);
-            const norte = Math.max(0, (p.stock || 0) - central);
-            p.branch_stocks = {
-              'Sucursal Central': central,
-              'Sucursal Norte': norte,
-              'Sucursal Sur': 0,
-            };
-          }
-        });
-        return parsed;
+        memoryStore = normalizeParsedStore(parsed);
+        return memoryStore;
       }
     }
   } catch (e) {
     console.warn('Error reading local store, resetting to default:', e);
   }
   const initial = createInitialStore();
+  memoryStore = initial;
   saveStore(initial);
   return initial;
 }
 
 export function saveStore(store: LocalStore) {
+  memoryStore = store;
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-  } catch (e) {
-    console.error('Error saving local store:', e);
+  } catch {
+    // Catalogs with 5,000+ products can exceed localStorage 5MB quota; persist full store in IndexedDB below
   }
+  void saveStoreToIdb(store);
+}
+
+export function importInventorySnapshotToLocalStore(rawProducts: any[], signature?: string): number {
+  const store = getStore();
+  const normalized = rawProducts
+    .filter(item => item && String(item.name || '').trim().length > 0)
+    .map((item, idx) => normalizeSeedProduct(item, idx + 1));
+
+  if (normalized.length === 0) return 0;
+
+  store.products = normalized;
+  store.settings.inventory_seed_signature = signature || `${normalized.length}-${Date.now()}`;
+  saveStore(store);
+  return normalized.length;
+}
+
+async function ensureStaticInventorySeeded(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  if (staticHydrationPromise) return staticHydrationPromise;
+
+  staticHydrationPromise = (async () => {
+    try {
+      const current = getStore();
+      const idbStore = await loadStoreFromIdb();
+      if (idbStore && Array.isArray(idbStore.products) && idbStore.products.length > current.products.length) {
+        memoryStore = normalizeParsedStore(idbStore);
+      }
+
+      const activeStore = getStore();
+      const res = await fetch('/data/inventory-seed.json', { cache: 'no-cache' });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) return;
+
+      const data = await res.json();
+      const rawProducts = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.products)
+          ? data.products
+          : [];
+      if (rawProducts.length === 0) return;
+
+      const sig = String(data?.generated_at || data?.version || rawProducts.length);
+      if (activeStore.settings.inventory_seed_signature !== sig) {
+        importInventorySnapshotToLocalStore(rawProducts, sig);
+      }
+    } catch {
+      // No static seed file deployed yet; fallback to default catalog
+    }
+  })();
+
+  return staticHydrationPromise;
 }
 
 function getCurrentUserFromToken(): User {
@@ -285,7 +447,7 @@ export function handleLocalAuthLogin(username: string, password: string): { toke
     throw new Error('Credenciales inválidas');
   }
 
-  const expectedPass = found.password_plain || (found.username === 'admin' ? 'admin123' : 'vendedor123');
+  const expectedPass = found.password_plain || (found.username === 'admin' || found.username === 'admin2' ? 'admin123' : 'vendedor123');
   if (password !== expectedPass) {
     throw new Error('Credenciales inválidas');
   }
@@ -295,7 +457,7 @@ export function handleLocalAuthLogin(username: string, password: string): { toke
     username: found.username,
     full_name: found.full_name,
     role: found.role,
-    role_id: found.role_id || (found.role === 'Admin' ? 1 : 2)
+    role_id: found.role_id || (found.role === 'Admin' ? 1 : found.role === 'Admin2' ? 3 : 2)
   };
 
   logLocalAudit(store, userObj, 'LOGIN', 'USER', userObj.id, 'Inicio de sesión exitoso');
@@ -306,11 +468,17 @@ export function handleLocalAuthLogin(username: string, password: string): { toke
 }
 
 export async function handleLocalApiRequest(url: string, options: RequestInit = {}): Promise<any> {
+  await ensureStaticInventorySeeded();
   const method = (options.method || 'GET').toUpperCase();
   const body = options.body ? (typeof options.body === 'string' ? JSON.parse(options.body) : options.body) : {};
   const store = getStore();
   const currentUser = getCurrentUserFromToken();
   const nowIso = new Date().toISOString();
+  const requireAdmin = () => {
+    if (!isAdminRole(currentUser.role)) {
+      throw new Error('Acceso denegado: solo administradores pueden realizar cambios en el sistema.');
+    }
+  };
 
   // Clean URL path
   const path = url.split('?')[0];
@@ -328,7 +496,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
 
   // 2. Dashboard Stats
   if (path === '/api/stats' && method === 'GET') {
-    const isSeller = currentUser.role !== 'Admin';
+    const isSeller = !isAdminRole(currentUser.role);
     const completedSales = store.sales.filter(s => s.status === 'COMPLETED' && (!isSeller || s.user_id === currentUser.id));
     const revenue = completedSales.reduce((sum, s) => sum + Number(s.total || 0), 0);
     const activeProducts = store.products.filter(p => p.active !== 0);
@@ -397,6 +565,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return store.products.filter(p => p.active !== 0);
   }
   if (path === '/api/products' && method === 'POST') {
+    requireAdmin();
     const nextId = store.products.reduce((max, p) => Math.max(max, p.id), 0) + 1;
     const price = Number(body.price || 0);
     const cost_price = body.cost_price !== undefined ? Number(body.cost_price) : Number((price * 0.6).toFixed(2));
@@ -428,6 +597,10 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
       expiry_date: body.expiry_date || '2030-12-31',
       is_combo: body.is_combo ? 1 : 0,
       combo_items: body.combo_items ? (typeof body.combo_items === 'string' ? body.combo_items : JSON.stringify(body.combo_items)) : undefined,
+      location_shelf: String(body.location_shelf || '').trim().toUpperCase(),
+      location_row: String(body.location_row || '').trim().toUpperCase(),
+      location_bin: String(body.location_bin || '').trim().toUpperCase(),
+      location_side: String(body.location_side || '').trim().toUpperCase(),
       active: 1
     };
     store.products.push(newProd);
@@ -446,7 +619,95 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     saveStore(store);
     return { id: nextId };
   }
+  if (path === '/api/products/bulk-import' && method === 'POST') {
+    requireAdmin();
+    const items = Array.isArray(body?.items) ? body.items : [];
+    const mode = body?.mode || 'upsert';
+    const clearFirst = Boolean(body?.clearFirst);
+    if (clearFirst && mode === 'replace_all') {
+      store.products.forEach((p: any) => {
+        p.active = 0;
+      });
+    }
+
+    let nextId = store.products.reduce((max, p) => Math.max(max, p.id), 0) + 1;
+    let inserted = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    for (const item of items) {
+      const cleanName = String(item?.name || '').trim();
+      if (!cleanName) {
+        skipped++;
+        continue;
+      }
+      const cleanCode = String(item?.barcode || '').trim();
+      const priceVal = Math.max(0, Number(item?.price || 0) || 0);
+      const costVal = item?.cost_price !== undefined && item?.cost_price !== null
+        ? Math.max(0, Number(item.cost_price) || 0)
+        : Number((priceVal * 0.65).toFixed(2));
+      const stockVal = Math.max(0, Number(item?.stock || 0) || 0);
+
+      const existing = cleanCode
+        ? store.products.find((p: any) => p.active !== 0 && String(p.barcode || '').trim() === cleanCode)
+        : undefined;
+
+      if (existing) {
+        if (mode === 'insert_only') {
+          skipped++;
+          continue;
+        }
+        existing.name = cleanName;
+        existing.description = String(item?.description || '').trim();
+        existing.price = priceVal;
+        existing.cost_price = costVal;
+        existing.stock = stockVal;
+        existing.branch_stocks = { 'Sucursal Central': stockVal, 'Sucursal Norte': 0, 'Sucursal Sur': 0 };
+        existing.category = String(item?.category || 'MOTOR').trim();
+        existing.brand = String(item?.brand || 'GENERAL').trim();
+        existing.oem_codes = String(item?.oem_codes || '').trim();
+        existing.supplier_name = String(item?.supplier_name || 'GENERAL').trim();
+        existing.unit_type = String(item?.unit_type || 'UNIDAD').trim();
+        existing.location_shelf = String(item?.location_shelf || '').trim().toUpperCase();
+        existing.location_row = String(item?.location_row || '').trim().toUpperCase();
+        existing.location_bin = String(item?.location_bin || '').trim().toUpperCase();
+        existing.location_side = String(item?.location_side || '').trim().toUpperCase();
+        updated++;
+      } else {
+        const assignedId = nextId++;
+        store.products.push({
+          id: assignedId,
+          name: cleanName,
+          description: String(item?.description || '').trim(),
+          price: priceVal,
+          cost_price: costVal,
+          stock: stockVal,
+          min_stock: Math.max(0, Number(item?.min_stock ?? 0) || 0),
+          branch_stocks: { 'Sucursal Central': stockVal, 'Sucursal Norte': 0, 'Sucursal Sur': 0 },
+          category: String(item?.category || 'MOTOR').trim(),
+          brand: String(item?.brand || 'GENERAL').trim(),
+          oem_codes: String(item?.oem_codes || '').trim(),
+          supplier_name: String(item?.supplier_name || 'GENERAL').trim(),
+          unit_type: String(item?.unit_type || 'UNIDAD').trim(),
+          barcode: cleanCode || `REP-${String(assignedId).padStart(4, '0')}`,
+          batch_number: String(item?.supplier_name || 'GENERAL').trim(),
+          expiry_date: '2030-12-31',
+          location_shelf: String(item?.location_shelf || '').trim().toUpperCase(),
+          location_row: String(item?.location_row || '').trim().toUpperCase(),
+          location_bin: String(item?.location_bin || '').trim().toUpperCase(),
+          location_side: String(item?.location_side || '').trim().toUpperCase(),
+          active: 1,
+        } as any);
+        inserted++;
+      }
+    }
+
+    logLocalAudit(store, currentUser, 'BULK_IMPORT', 'PRODUCT', 0, `Migración masiva: ${inserted} nuevos, ${updated} actualizados`);
+    saveStore(store);
+    return { success: true, inserted, updated, skipped };
+  }
   if (path.startsWith('/api/products/') && method === 'PUT') {
+    requireAdmin();
     const id = Number(path.split('/').pop());
     const idx = store.products.findIndex(p => p.id === id);
     if (idx !== -1) {
@@ -484,7 +745,11 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
         batch_number: body.supplier_name ?? body.batch_number ?? store.products[idx].batch_number,
         expiry_date: body.expiry_date ?? store.products[idx].expiry_date,
         is_combo: body.is_combo ? 1 : 0,
-        combo_items: body.combo_items ? (typeof body.combo_items === 'string' ? body.combo_items : JSON.stringify(body.combo_items)) : undefined
+        combo_items: body.combo_items ? (typeof body.combo_items === 'string' ? body.combo_items : JSON.stringify(body.combo_items)) : undefined,
+        location_shelf: body.location_shelf !== undefined ? String(body.location_shelf).trim().toUpperCase() : store.products[idx].location_shelf,
+        location_row: body.location_row !== undefined ? String(body.location_row).trim().toUpperCase() : store.products[idx].location_row,
+        location_bin: body.location_bin !== undefined ? String(body.location_bin).trim().toUpperCase() : store.products[idx].location_bin,
+        location_side: body.location_side !== undefined ? String(body.location_side).trim().toUpperCase() : store.products[idx].location_side,
       };
       if (oldStock !== newStock) {
         const diff = newStock - oldStock;
@@ -505,7 +770,15 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     }
     return { success: true };
   }
+  if (path === '/api/products/import-snapshot' && method === 'POST') {
+    requireAdmin();
+    const list = Array.isArray(body.products) ? body.products : [];
+    const imported = importInventorySnapshotToLocalStore(list, body.signature);
+    logLocalAudit(store, currentUser, 'BULK_IMPORT', 'PRODUCT', 0, `Snapshot cargado: ${imported} repuestos`);
+    return { success: true, imported };
+  }
   if (path.startsWith('/api/products/') && method === 'DELETE') {
+    requireAdmin();
     const id = Number(path.split('/').pop());
     const prod = store.products.find(p => p.id === id);
     if (prod) prod.active = 0;
@@ -519,6 +792,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return [...store.customers].sort((a, b) => a.name.localeCompare(b.name));
   }
   if (path === '/api/customers' && method === 'POST') {
+    requireAdmin();
     const nextId = store.customers.reduce((max, c) => Math.max(max, c.id), 0) + 1;
     const newCust: Customer = {
       id: nextId,
@@ -536,6 +810,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return { id: nextId };
   }
   if (path.startsWith('/api/customers/') && method === 'PUT') {
+    requireAdmin();
     const id = Number(path.split('/').pop());
     const idx = store.customers.findIndex(c => c.id === id);
     if (idx !== -1) {
@@ -559,10 +834,11 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
 
   // 6. Sales
   if (path === '/api/sales' && method === 'GET') {
-    const isSeller = currentUser.role !== 'Admin';
+    const isSeller = !isAdminRole(currentUser.role);
     return store.sales.filter(s => !isSeller || s.user_id === currentUser.id);
   }
   if (path.startsWith('/api/sales/') && path.endsWith('/cancel') && method === 'POST') {
+    requireAdmin();
     const parts = path.split('/');
     const saleId = Number(parts[parts.length - 2]);
     const sale = store.sales.find(s => s.id === saleId);
@@ -628,6 +904,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
   }
 
   if (path === '/api/branches/transfer' && method === 'POST') {
+    requireAdmin();
     const { product_id, from_branch, to_branch, quantity, notes } = body;
     const qty = Number(quantity);
     if (!product_id) throw new Error('Debe seleccionar el producto a transferir.');
@@ -692,6 +969,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return sale;
   }
   if (path === '/api/sales' && method === 'POST') {
+    requireAdmin();
     const {
       items,
       total,
@@ -870,6 +1148,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return store.cash_sessions;
   }
   if (path === '/api/cash/open' && method === 'POST') {
+    requireAdmin();
     const existing = store.cash_sessions.find(cs => cs.status === 'OPEN');
     if (existing) throw new Error('Ya existe una caja abierta en curso.');
     const nextId = store.cash_sessions.reduce((m, c) => Math.max(m, c.id), 0) + 1;
@@ -893,6 +1172,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return { id: nextId };
   }
   if (path === '/api/cash/movement' && method === 'POST') {
+    requireAdmin();
     const session = store.cash_sessions.find(cs => cs.status === 'OPEN');
     if (!session) throw new Error('No hay una caja abierta actualmente.');
     const amt = Number(body.amount || 0);
@@ -913,6 +1193,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return { success: true };
   }
   if (path === '/api/cash/close' && method === 'POST') {
+    requireAdmin();
     const session = store.cash_sessions.find(cs => cs.status === 'OPEN');
     if (!session) throw new Error('No hay una caja abierta para cerrar.');
     session.closing_amount = Number(body.closing_amount || 0);
@@ -978,6 +1259,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return { id: nextId, quote_number: quoteNumber };
   }
   if (path.startsWith('/api/quotations/') && path.endsWith('/convert') && method === 'POST') {
+    requireAdmin();
     const parts = path.split('/');
     const qId = Number(parts[parts.length - 2]);
     const found = store.quotations.find(q => q.id === qId);
@@ -996,6 +1278,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     }));
   }
   if (path === '/api/credits/pay' && method === 'POST') {
+    requireAdmin();
     const sale = store.sales.find(s => s.id === Number(body.sale_id));
     if (!sale) throw new Error('Venta al crédito no encontrada');
     const payAmt = Number(body.amount || 0);
@@ -1028,6 +1311,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return store.expenses;
   }
   if (path === '/api/expenses' && method === 'POST') {
+    requireAdmin();
     const nextId = store.expenses.reduce((m, e) => Math.max(m, e.id), 0) + 1;
     const newExp: Expense = {
       id: nextId,
@@ -1045,6 +1329,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return { id: nextId };
   }
   if (path.startsWith('/api/expenses/') && method === 'DELETE') {
+    requireAdmin();
     const id = Number(path.split('/').pop());
     store.expenses = store.expenses.filter(e => e.id !== id);
     saveStore(store);
@@ -1135,6 +1420,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return store.purchases;
   }
   if (path === '/api/purchases' && method === 'POST') {
+    requireAdmin();
     const nextId = store.purchases.reduce((m, p) => Math.max(m, p.id), 0) + 1;
     const sup = store.suppliers.find(s => s.id === Number(body.supplier_id));
     const newP: Purchase = {
@@ -1176,33 +1462,38 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
 
   // 12. Users
   if (path === '/api/users' && method === 'GET') {
+    requireAdmin();
     return store.users.map(({ password_plain, ...u }) => u);
   }
   if (path === '/api/users' && method === 'POST') {
+    requireAdmin();
     const nextId = store.users.reduce((m, u) => Math.max(m, u.id), 0) + 1;
-    const roleName = Number(body.role_id) === 1 ? 'Admin' : 'Vendedor';
+    const roleId = Number(body.role_id || 2);
+    const roleName: UserRole = roleId === 1 ? 'Admin' : roleId === 3 ? 'Admin2' : 'Vendedor';
     store.users.push({
       id: nextId,
       username: body.username,
       full_name: body.full_name,
       role: roleName,
-      role_id: Number(body.role_id || 2),
+      role_id: roleId,
       password_plain: body.password || '123456'
     });
     saveStore(store);
     return { id: nextId };
   }
   if (path.startsWith('/api/users/') && method === 'PUT') {
+    requireAdmin();
     const id = Number(path.split('/').pop());
     const idx = store.users.findIndex(u => u.id === id);
     if (idx !== -1) {
-      const roleName = Number(body.role_id) === 1 ? 'Admin' : 'Vendedor';
+      const roleId = Number(body.role_id ?? store.users[idx].role_id ?? 2);
+      const roleName: UserRole = roleId === 1 ? 'Admin' : roleId === 3 ? 'Admin2' : 'Vendedor';
       store.users[idx] = {
         ...store.users[idx],
         username: body.username ?? store.users[idx].username,
         full_name: body.full_name ?? store.users[idx].full_name,
         role: roleName,
-        role_id: Number(body.role_id ?? store.users[idx].role_id),
+        role_id: roleId,
         password_plain: body.password && body.password.trim() !== '' ? body.password : store.users[idx].password_plain
       };
       saveStore(store);
@@ -1210,6 +1501,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return { success: true };
   }
   if (path.startsWith('/api/users/') && method === 'DELETE') {
+    requireAdmin();
     const id = Number(path.split('/').pop());
     store.users = store.users.filter(u => u.id !== id);
     saveStore(store);
@@ -1221,6 +1513,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return store.settings;
   }
   if (path === '/api/settings' && method === 'POST') {
+    requireAdmin();
     if (body.key) {
       if (body.value === null) delete store.settings[body.key];
       else store.settings[body.key] = String(body.value);
@@ -1229,6 +1522,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     return { success: true };
   }
   if (path === '/api/audit' && method === 'GET') {
+    requireAdmin();
     return store.audit_logs;
   }
   if (path === '/api/ai/context' && method === 'GET') {
@@ -1250,7 +1544,7 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
         revenue: completedSales.reduce((sum, s) => sum + s.total, 0)
       },
       systemInfo: {
-        currency: 'Boliviano (Bs)',
+        currency: 'Dólar Estadounidense ($ USD)',
         backupMethod: 'Almacenamiento Híbrido Sincronizado',
         lastUpdate: nowIso
       }

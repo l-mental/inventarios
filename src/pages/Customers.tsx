@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
-import { Customer, CreditSale } from '../types';
+import { Customer, CreditSale, isAdminRole } from '../types';
 import { 
   Plus, 
   Edit2, 
@@ -31,8 +31,9 @@ export default function Customers() {
   const [paySaleId, setPaySaleId] = useState<number | null>(null);
   const [statusMsg, setStatusMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const { apiFetch } = useApi();
+  const isAdmin = isAdminRole(user?.role);
 
   useEffect(() => {
     fetchData();
@@ -137,13 +138,15 @@ export default function Customers() {
             </div>
           </div>
         </div>
-        <button
-          onClick={() => { setEditingCustomer({}); setIsModalOpen(true); }}
-          className="bg-brand hover:bg-brand/90 text-white px-8 py-4 rounded font-display font-black uppercase tracking-[0.2em] text-[10px] shadow-xl shadow-brand/20 transition-all active:scale-95 flex items-center gap-2 border-b-4 border-brand-muted italic"
-        >
-          <Plus className="w-4 h-4" />
-          Vincular Cliente
-        </button>
+        {isAdmin && (
+          <button
+            onClick={() => { setEditingCustomer({}); setIsModalOpen(true); }}
+            className="bg-brand hover:bg-brand/90 text-white px-8 py-4 rounded font-display font-black uppercase tracking-[0.2em] text-[10px] shadow-xl shadow-brand/20 transition-all active:scale-95 flex items-center gap-2 border-b-4 border-brand-muted italic"
+          >
+            <Plus className="w-4 h-4" />
+            Vincular Cliente
+          </button>
+        )}
       </div>
 
       {statusMsg && (
@@ -219,7 +222,7 @@ export default function Customers() {
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  {hasDebt && (
+                  {hasDebt && isAdmin && (
                     <button
                       onClick={() => openPayCreditModal(c)}
                       className="px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1"
@@ -240,13 +243,15 @@ export default function Customers() {
                       <MessageCircle className="w-4 h-4" />
                     </a>
                   )}
-                  <button 
-                    onClick={() => { setEditingCustomer(c); setIsModalOpen(true); }}
-                    className="p-2 text-slate-400 hover:text-brand hover:bg-brand/10 rounded-lg transition-all"
-                    title="Editar Cliente"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                  </button>
+                  {isAdmin && (
+                    <button 
+                      onClick={() => { setEditingCustomer(c); setIsModalOpen(true); }}
+                      className="p-2 text-slate-400 hover:text-brand hover:bg-brand/10 rounded-lg transition-all"
+                      title="Editar Cliente"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

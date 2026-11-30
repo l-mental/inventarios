@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useApi } from '../hooks/useApi';
 import { useSettings } from '../context/SettingsContext';
-import { Purchase, PurchaseDetail, Product, Supplier } from '../types';
+import { Purchase, PurchaseDetail, Product, Supplier, isAdminRole } from '../types';
 import { 
   Truck, 
   Plus, 
@@ -47,9 +47,10 @@ export default function Purchases() {
   const [products, setProducts] = useState<Product[]>([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(true);
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const { apiFetch } = useApi();
   const { formatPrice, currency } = useSettings();
+  const isAdmin = isAdminRole(user?.role);
 
   // Filters state
   const [filters, setFilters] = useState({
@@ -197,7 +198,7 @@ export default function Purchases() {
     cancelled: purchases.filter(p => p.status === 'CANCELLED').length
   };
 
-  if (view === 'new') {
+  if (view === 'new' && isAdmin) {
     return (
       <div className="space-y-6 max-w-7xl mx-auto pb-20">
         {/* Header Registration */}
@@ -469,12 +470,14 @@ export default function Purchases() {
             <h2 className="text-4xl font-display font-black text-slate-900 dark:text-white tracking-tighter uppercase italic">Adquisiciones</h2>
           </div>
         </div>
-        <button 
-          onClick={() => setView('new')}
-          className="bg-brand hover:bg-brand/90 text-white px-8 py-3.5 rounded font-black text-[10px] uppercase tracking-[0.25em] transition-all shadow-lg shadow-brand/20 active:scale-95 border-b-4 border-brand-muted"
-        >
-          <PlusCircle className="w-4 h-4" /> Nueva Entrada
-        </button>
+        {isAdmin && (
+          <button 
+            onClick={() => setView('new')}
+            className="bg-brand hover:bg-brand/90 text-white px-8 py-3.5 rounded font-black text-[10px] uppercase tracking-[0.25em] transition-all shadow-lg shadow-brand/20 active:scale-95 border-b-4 border-brand-muted"
+          >
+            <PlusCircle className="w-4 h-4" /> Nueva Entrada
+          </button>
+        )}
       </div>
 
       {/* Filters Search Bar */}

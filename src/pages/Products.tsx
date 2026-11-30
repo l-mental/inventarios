@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
-import { Product } from '../types';
+import { Product, isAdminRole } from '../types';
 import {
   TRACTOR_CATEGORIES,
   TRACTOR_BRANDS,
@@ -25,17 +25,20 @@ import {
   TrendingDown,
   ChevronRight,
   Download,
-  Upload,
   Barcode,
   Printer,
   Wrench,
   ArrowRightLeft,
   Cog,
   Truck,
+  MapPin,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
 import BranchTransferModal from '../components/BranchTransferModal';
+import ExcelMigrationModal from '../components/ExcelMigrationModal';
+import { formatLocationCode } from '../lib/excelMigration';
 
 function BarcodeSVG({ value, height = 42 }: { value: string; height?: number }) {
   const code = value || 'REP-0001';
@@ -77,27 +80,29 @@ export default function Products() {
   const { formatPrice } = useSettings();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
-  const [importing, setImporting] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [showMigrationModal, setShowMigrationModal] = useState(false);
   const [showBarcodeModal, setShowBarcodeModal] = useState(false);
   const [showTransferModal, setShowTransferModal] = useState(false);
   const [transferProductId, setTransferProductId] = useState<number | undefined>(undefined);
   const [selectedForLabels, setSelectedForLabels] = useState<number[]>([]);
   const [editingProduct, setEditingProduct] = useState<Partial<Product> | null>(null);
   const [statusBanner, setStatusBanner] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
   const [filters, setFilters] = useState({
     search: '',
     category: '',
     brand: '',
     supplier: '',
+    shelf: '',
     stockStatus: 'all', // all, normal, bajo, sin_stock
   });
 
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
   const { token, user } = useAuth();
   const { apiFetch } = useApi();
 
-  const isAdmin = user?.role === 'Admin';
+  const isAdmin = isAdminRole(user?.role);
 
   useEffect(() => {
     fetchProducts();
@@ -133,6 +138,11 @@ export default function Products() {
         Precio_Venta: p.price,
         Stock_Total: p.stock,
         Stock_Minimo: p.min_stock ?? 0,
+        Estante: p.location_shelf || '',
+        Fila: p.location_row || '',
+        Casillero: p.location_bin || '',
+        Lado: p.location_side || '',
+        Ubicacion: formatLocationCode(p),
         Estado_Stock: st === 'sin_stock' ? 'Sin Stock' : st === 'bajo' ? 'Bajo' : 'Normal',
       };
     });
@@ -141,69 +151,6 @@ export default function Products() {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Repuestos_Tractores');
     XLSX.writeFile(wb, `Catalogo_AgroPartes_${new Date().toISOString().split('T')[0]}.xlsx`);
-  };
-
-  const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    setImporting(true);
-    const reader = new FileReader();
-    reader.onload = async evt => {
-      try {
-        const bstr = evt.target?.result;
-        const wb = XLSX.read(bstr, { type: 'binary' });
-        const wsname = wb.SheetNames[0];
-        const ws = wb.Sheets[wsname];
-        const data = XLSX.utils.sheet_to_json(ws) as any[];
-
-        let successCount = 0;
-        let errorCount = 0;
-
-        for (const item of data) {
-          try {
-            const rawMin = item.Stock_Minimo ?? item['Stock Mínimo'] ?? item.min_stock ?? 0;
-            const parsedMin = Math.max(0, parseInt(String(rawMin), 10) || 0);
-            const productData = {
-              barcode: String(item.Codigo ?? item.Código ?? item.barcode ?? '').trim(),
-              oem_codes: String(item.OEM_Equivalencias ?? item['OEM / Equivalencias'] ?? item.oem_codes ?? '').trim(),
-              name: String(item.Nombre ?? item.name ?? '').trim(),
-              category: String(item.Categoria ?? item.Categoría ?? item.category ?? TRACTOR_CATEGORIES[0]).trim(),
-              brand: String(item.Marca ?? item.brand ?? 'GENERAL').trim(),
-              unit_type: String(item.Unidad ?? item.unit_type ?? 'UNIDAD').trim(),
-              supplier_name: String(item.Proveedor ?? item.supplier_name ?? 'GENERAL').trim(),
-              cost_price: parseFloat(item.Precio_Compra ?? item['Precio Compra'] ?? item.cost_price ?? 0) || 0,
-              price: parseFloat(item.Precio_Venta ?? item['Precio Venta'] ?? item.price ?? 0) || 0,
-              stock: parseInt(String(item.Stock_Total ?? item['Stock Total'] ?? item.stock ?? 0), 10) || 0,
-              min_stock: parsedMin,
-              description: String(item.Descripcion ?? item.description ?? '').trim(),
-            };
-
-            if (!productData.name) continue;
-
-            await apiFetch('/api/products', {
-              method: 'POST',
-              body: JSON.stringify(productData),
-            });
-            successCount++;
-          } catch {
-            errorCount++;
-          }
-        }
-
-        setStatusBanner({
-          type: 'success',
-          text: `Importación completada. Éxito: ${successCount}, Errores: ${errorCount}`,
-        });
-        fetchProducts();
-      } catch {
-        setStatusBanner({ type: 'error', text: 'Error al leer el archivo Excel/CSV.' });
-      } finally {
-        setImporting(false);
-        if (fileInputRef.current) fileInputRef.current.value = '';
-      }
-    };
-    reader.readAsBinaryString(file);
   };
 
   const handleDelete = async (id: number) => {
@@ -232,6 +179,10 @@ export default function Products() {
           stock: 0,
           min_stock: 0,
           description: '',
+          location_shelf: '',
+          location_row: '',
+          location_bin: '',
+          location_side: '',
         };
     if (target.min_stock === undefined || target.min_stock === null) target.min_stock = 0;
     setEditingProduct(target);
@@ -258,6 +209,10 @@ export default function Products() {
           min_stock: minStockVal,
           batch_number: editingProduct.supplier_name || editingProduct.batch_number || 'GENERAL',
           unit_type: editingProduct.unit_type || 'UNIDAD',
+          location_shelf: String(editingProduct.location_shelf || '').trim().toUpperCase(),
+          location_row: String(editingProduct.location_row || '').trim().toUpperCase(),
+          location_bin: String(editingProduct.location_bin || '').trim().toUpperCase(),
+          location_side: String(editingProduct.location_side || '').trim().toUpperCase(),
         }),
       });
 
@@ -270,8 +225,13 @@ export default function Products() {
     }
   };
 
+  const availableShelves = Array.from(
+    new Set(products.map(p => String(p.location_shelf || '').trim().toUpperCase()).filter(Boolean))
+  ).sort();
+
   const filteredProducts = products.filter(p => {
     const q = filters.search.trim().toLowerCase();
+    const locFull = formatLocationCode(p).toLowerCase();
     const matchesSearch =
       !q ||
       p.name.toLowerCase().includes(q) ||
@@ -279,15 +239,26 @@ export default function Products() {
       (p.oem_codes && p.oem_codes.toLowerCase().includes(q)) ||
       (p.brand && p.brand.toLowerCase().includes(q)) ||
       (p.supplier_name && p.supplier_name.toLowerCase().includes(q)) ||
+      (locFull && locFull.includes(q)) ||
       p.category.toLowerCase().includes(q);
     const matchesCategory = filters.category === '' || p.category === filters.category;
     const matchesBrand = filters.brand === '' || (p.brand || 'GENERAL') === filters.brand;
     const matchesSupplier =
       filters.supplier === '' || (p.supplier_name || p.batch_number || '') === filters.supplier;
+    const matchesShelf =
+      filters.shelf === '' || String(p.location_shelf || '').trim().toUpperCase() === filters.shelf;
     const stockState = getStockStatus(p);
     const matchesStock = filters.stockStatus === 'all' || filters.stockStatus === stockState;
-    return matchesSearch && matchesCategory && matchesBrand && matchesSupplier && matchesStock;
+    return matchesSearch && matchesCategory && matchesBrand && matchesSupplier && matchesShelf && matchesStock;
   });
+
+  useEffect(() => {
+    setPage(1);
+  }, [filters, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedProducts = filteredProducts.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   const stats = {
     total: products.length,
@@ -320,7 +291,6 @@ export default function Products() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <input type="file" ref={fileInputRef} onChange={handleImport} className="hidden" accept=".xlsx, .xls, .csv" />
           <button
             onClick={() => setShowBarcodeModal(true)}
             className="p-3 text-brand bg-brand/5 border border-brand/20 rounded-lg hover:bg-brand/10 transition-all shadow-sm flex items-center gap-2 whitespace-nowrap"
@@ -329,15 +299,16 @@ export default function Products() {
             <Barcode className="w-5 h-5" />
             <span className="text-[10px] font-black uppercase tracking-wider hidden sm:inline">Etiquetas</span>
           </button>
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            disabled={importing}
-            className="p-3 text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 transition-all shadow-sm flex items-center gap-2 whitespace-nowrap"
-            title="Importar Excel/CSV"
-          >
-            <Upload className={`w-5 h-5 ${importing ? 'animate-bounce' : ''}`} />
-            <span className="text-[10px] font-black uppercase tracking-wider hidden sm:inline">Importar</span>
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => setShowMigrationModal(true)}
+              className="p-3 text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-700 rounded-lg hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-all shadow-sm flex items-center gap-2 whitespace-nowrap"
+              title="Asistente de Migración Masiva Excel (5,000+ filas)"
+            >
+              <FileSpreadsheet className="w-5 h-5" />
+              <span className="text-[10px] font-black uppercase tracking-wider">Migrar Excel</span>
+            </button>
+          )}
           <button
             onClick={handleExport}
             className="p-3 text-slate-600 dark:text-slate-300 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 transition-all shadow-sm flex items-center gap-2 whitespace-nowrap"
@@ -346,17 +317,19 @@ export default function Products() {
             <Download className="w-5 h-5" />
             <span className="text-[10px] font-black uppercase tracking-wider hidden sm:inline">Exportar</span>
           </button>
-          <button
-            onClick={() => {
-              setTransferProductId(undefined);
-              setShowTransferModal(true);
-            }}
-            className="p-3 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-all shadow-sm flex items-center gap-2 whitespace-nowrap"
-            title="Traspaso de Unidades entre Sucursales"
-          >
-            <ArrowRightLeft className="w-5 h-5 text-brand" />
-            <span className="text-[10px] font-black uppercase tracking-wider hidden sm:inline">Traspaso</span>
-          </button>
+          {isAdmin && (
+            <button
+              onClick={() => {
+                setTransferProductId(undefined);
+                setShowTransferModal(true);
+              }}
+              className="p-3 text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 transition-all shadow-sm flex items-center gap-2 whitespace-nowrap"
+              title="Traspaso de Unidades entre Sucursales"
+            >
+              <ArrowRightLeft className="w-5 h-5 text-brand" />
+              <span className="text-[10px] font-black uppercase tracking-wider hidden sm:inline">Traspaso</span>
+            </button>
+          )}
           <button
             onClick={fetchProducts}
             className="p-3 text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 transition-all shadow-sm"
@@ -393,20 +366,41 @@ export default function Products() {
 
       {/* Filters Section */}
       <div className="tech-card p-5 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
           <div className="space-y-1.5">
             <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">
-              Búsqueda por Código, OEM o Nombre
+              Búsqueda (Código, OEM, Nombre o Ubicación)
             </label>
             <div className="relative">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-brand/50" />
               <input
                 type="text"
-                placeholder="Ej. 4949, EM9532, Perkins, Retén..."
+                placeholder="Ej. 1012, E7-F0-C1-B, Culata..."
                 value={filters.search}
                 onChange={e => setFilters({ ...filters, search: e.target.value })}
                 className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-semibold outline-none focus:border-brand text-slate-900 dark:text-white"
               />
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest px-1">
+              Estante (Ubicación)
+            </label>
+            <div className="relative">
+              <MapPin className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-brand/50" />
+              <select
+                value={filters.shelf}
+                onChange={e => setFilters({ ...filters, shelf: e.target.value })}
+                className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold uppercase outline-none focus:border-brand text-slate-900 dark:text-white"
+              >
+                <option value="">TODOS LOS ESTANTES</option>
+                {availableShelves.map(sh => (
+                  <option key={sh} value={sh}>
+                    ESTANTE {sh}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -562,6 +556,9 @@ export default function Products() {
                   Repuesto / Nombre
                 </th>
                 <th className="px-4 py-3.5 text-[10px] font-black text-slate-400 uppercase tracking-widest whitespace-nowrap">
+                  Ubicación (E-F-C-L)
+                </th>
+                <th className="px-4 py-3.5 text-[10px] font-black text-slate-400 uppercase tracking-widest whitespace-nowrap">
                   Categoría
                 </th>
                 <th className="px-4 py-3.5 text-[10px] font-black text-slate-400 uppercase tracking-widest whitespace-nowrap">
@@ -596,7 +593,7 @@ export default function Products() {
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
               {loading ? (
                 <tr>
-                  <td colSpan={12} className="py-24 text-center">
+                  <td colSpan={13} className="py-24 text-center">
                     <div className="flex flex-col items-center gap-3">
                       <RefreshCw className="w-8 h-8 text-brand animate-spin" />
                       <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em]">
@@ -607,7 +604,7 @@ export default function Products() {
                 </tr>
               ) : filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={12} className="py-24 text-center">
+                  <td colSpan={13} className="py-24 text-center">
                     <div className="flex flex-col items-center gap-3 opacity-40">
                       <Archive className="w-12 h-12 text-slate-400" />
                       <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.3em]">Sin Resultados</p>
@@ -615,10 +612,11 @@ export default function Products() {
                   </td>
                 </tr>
               ) : (
-                filteredProducts.map(product => {
+                paginatedProducts.map(product => {
                   const stockStatus = getStockStatus(product);
                   const brandStyle = getBrandAccent(product.brand);
                   const minStockVal = product.min_stock !== undefined ? product.min_stock : 0;
+                  const fullLocation = formatLocationCode(product);
 
                   return (
                     <tr
@@ -641,6 +639,27 @@ export default function Products() {
                         <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug">
                           {product.name}
                         </p>
+                        {product.description && (
+                          <p className="text-[10px] text-slate-400 truncate mt-0.5" title={product.description}>
+                            {product.description}
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3.5 align-top whitespace-nowrap">
+                        {fullLocation ? (
+                          <div>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 font-mono font-black text-[10px]">
+                              <MapPin className="w-3 h-3" />
+                              {fullLocation}
+                            </span>
+                            <p className="text-[9px] font-mono text-slate-400 mt-0.5">
+                              E:{product.location_shelf || '-'} · F:{product.location_row || '-'} · C:{product.location_bin || '-'} · L:{product.location_side || '-'}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-400 italic">Sin ubicación</span>
+                        )}
                       </td>
 
                       <td className="px-4 py-3.5 align-top whitespace-nowrap">
@@ -711,18 +730,18 @@ export default function Products() {
 
                       <td className="px-4 py-3.5 align-top text-right whitespace-nowrap">
                         <div className="flex justify-end gap-1">
-                          <button
-                            onClick={() => {
-                              setTransferProductId(product.id);
-                              setShowTransferModal(true);
-                            }}
-                            className="p-2 text-slate-500 hover:text-brand bg-slate-50 dark:bg-slate-800 rounded-lg transition-colors"
-                            title="Traspasar unidades entre sucursales"
-                          >
-                            <ArrowRightLeft className="w-3.5 h-3.5" />
-                          </button>
-                          {isAdmin && (
+                          {isAdmin ? (
                             <>
+                              <button
+                                onClick={() => {
+                                  setTransferProductId(product.id);
+                                  setShowTransferModal(true);
+                                }}
+                                className="p-2 text-slate-500 hover:text-brand bg-slate-50 dark:bg-slate-800 rounded-lg transition-colors"
+                                title="Traspasar unidades entre sucursales"
+                              >
+                                <ArrowRightLeft className="w-3.5 h-3.5" />
+                              </button>
                               <button
                                 onClick={() => openEditModal(product)}
                                 className="p-2 text-slate-500 hover:text-brand bg-slate-50 dark:bg-slate-800 rounded-lg transition-colors"
@@ -738,6 +757,8 @@ export default function Products() {
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>
                             </>
+                          ) : (
+                            <span className="text-[10px] font-bold uppercase text-slate-400 px-2 py-1">Solo lectura</span>
                           )}
                         </div>
                       </td>
@@ -748,6 +769,48 @@ export default function Products() {
             </tbody>
           </table>
         </div>
+
+        {/* Pagination Bar for 5,000+ Records */}
+        {filteredProducts.length > 0 && (
+          <div className="px-4 py-3 bg-slate-50 dark:bg-slate-900/60 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400 font-semibold">
+              <span>
+                Mostrando {(safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredProducts.length)} de{' '}
+                <strong className="text-slate-900 dark:text-white">{filteredProducts.length.toLocaleString()}</strong> repuestos
+              </span>
+              <select
+                value={pageSize}
+                onChange={e => setPageSize(Number(e.target.value))}
+                className="px-2 py-1 rounded bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-xs"
+              >
+                <option value={50}>50 / pág</option>
+                <option value={100}>100 / pág</option>
+                <option value={250}>250 / pág</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setPage(p => Math.max(1, p - 1))}
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-[10px] uppercase disabled:opacity-40"
+              >
+                Anterior
+              </button>
+              <span className="font-mono font-black text-slate-700 dark:text-slate-200 px-2">
+                {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-[10px] uppercase disabled:opacity-40"
+              >
+                Siguiente
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Modal Crear/Editar Repuesto */}
@@ -966,9 +1029,71 @@ export default function Products() {
                     />
                   </div>
 
+                  <div className="sm:col-span-2 p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-800/60 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-indigo-700 dark:text-indigo-300 flex items-center gap-1.5">
+                        <MapPin className="w-4 h-4" />
+                        Ubicación en Almacén (4 Campos)
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700 font-mono font-black text-[11px] text-indigo-700 dark:text-indigo-300">
+                        {formatLocationCode(editingProduct || {}) || 'SIN UBICACIÓN'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="space-y-1">
+                        <label className="block text-[9px] font-black text-slate-500 uppercase">Estante</label>
+                        <input
+                          type="text"
+                          value={editingProduct?.location_shelf || ''}
+                          onChange={e =>
+                            setEditingProduct({ ...editingProduct, location_shelf: e.target.value.toUpperCase() })
+                          }
+                          placeholder="Ej. E7"
+                          className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold uppercase text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[9px] font-black text-slate-500 uppercase">Fila</label>
+                        <input
+                          type="text"
+                          value={editingProduct?.location_row || ''}
+                          onChange={e =>
+                            setEditingProduct({ ...editingProduct, location_row: e.target.value.toUpperCase() })
+                          }
+                          placeholder="Ej. F0"
+                          className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold uppercase text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[9px] font-black text-slate-500 uppercase">Casillero</label>
+                        <input
+                          type="text"
+                          value={editingProduct?.location_bin || ''}
+                          onChange={e =>
+                            setEditingProduct({ ...editingProduct, location_bin: e.target.value.toUpperCase() })
+                          }
+                          placeholder="Ej. C1"
+                          className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold uppercase text-slate-900 dark:text-white"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="block text-[9px] font-black text-slate-500 uppercase">Lado</label>
+                        <input
+                          type="text"
+                          value={editingProduct?.location_side || ''}
+                          onChange={e =>
+                            setEditingProduct({ ...editingProduct, location_side: e.target.value.toUpperCase() })
+                          }
+                          placeholder="Ej. B"
+                          className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-mono font-bold uppercase text-slate-900 dark:text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="space-y-1.5 sm:col-span-2">
                     <label className="block text-[10px] font-black text-slate-400 uppercase tracking-widest">
-                      Observaciones / Descripción Técnica
+                      Observaciones / Aplicación / Descripción Técnica
                     </label>
                     <input
                       type="text"
@@ -1090,6 +1215,16 @@ export default function Products() {
         onClose={() => setShowTransferModal(false)}
         onSuccess={fetchProducts}
         initialProductId={transferProductId}
+      />
+
+      {/* Asistente de Migración Masiva Excel (5,000+ filas + 4 Ubicaciones) */}
+      <ExcelMigrationModal
+        isOpen={showMigrationModal}
+        onClose={() => setShowMigrationModal(false)}
+        onCompleted={summaryText => {
+          setStatusBanner({ type: 'success', text: summaryText });
+          fetchProducts();
+        }}
       />
     </div>
   );

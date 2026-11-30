@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
-import { DashboardStats, Product } from '../types';
+import { DashboardStats, Product, isAdminRole } from '../types';
 import { TRACTOR_BRANDS, getBrandAccent } from '../data/tractorPartsCatalog';
 import {
   TrendingUp,
@@ -275,7 +275,7 @@ export default function Dashboard() {
         ))}
       </div>
 
-      {user?.role === 'Admin' && (
+      {isAdminRole(user?.role) && (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-px bg-slate-200 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-brand/5">
           <div className="bg-brand dark:bg-brand/90 p-8 text-white flex flex-col justify-between gap-10">
             <div className="space-y-4">

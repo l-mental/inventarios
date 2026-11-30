@@ -89,17 +89,17 @@ function AppRouter() {
       <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
         <Route path="/dashboard" element={<Dashboard />} />
-        <Route path="/pos" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><POS /></ProtectedRoute>} />
-        <Route path="/quotations" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><Quotations /></ProtectedRoute>} />
-        <Route path="/products" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><Products /></ProtectedRoute>} />
-        <Route path="/inventory" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><Inventory /></ProtectedRoute>} />
-        <Route path="/purchases" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><Purchases /></ProtectedRoute>} />
-        <Route path="/sales" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><SalesHistory /></ProtectedRoute>} />
-        <Route path="/finance" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><Finance /></ProtectedRoute>} />
-        <Route path="/customers" element={<ProtectedRoute allowedRoles={['Admin', 'Vendedor']}><Customers /></ProtectedRoute>} />
-        <Route path="/users" element={<ProtectedRoute allowedRoles={['Admin']}><Users /></ProtectedRoute>} />
-        <Route path="/audit" element={<ProtectedRoute allowedRoles={['Admin']}><Audit /></ProtectedRoute>} />
-        <Route path="/settings" element={<ProtectedRoute allowedRoles={['Admin']}><Settings /></ProtectedRoute>} />
+        <Route path="/pos" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><POS /></ProtectedRoute>} />
+        <Route path="/quotations" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><Quotations /></ProtectedRoute>} />
+        <Route path="/products" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><Products /></ProtectedRoute>} />
+        <Route path="/inventory" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><Inventory /></ProtectedRoute>} />
+        <Route path="/purchases" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><Purchases /></ProtectedRoute>} />
+        <Route path="/sales" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><SalesHistory /></ProtectedRoute>} />
+        <Route path="/finance" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><Finance /></ProtectedRoute>} />
+        <Route path="/customers" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2', 'Vendedor']}><Customers /></ProtectedRoute>} />
+        <Route path="/users" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2']}><Users /></ProtectedRoute>} />
+        <Route path="/audit" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2']}><Audit /></ProtectedRoute>} />
+        <Route path="/settings" element={<ProtectedRoute allowedRoles={['Admin', 'Admin2']}><Settings /></ProtectedRoute>} />
       </Route>
       
       <Route path="*" element={<Navigate to="/dashboard" replace />} />

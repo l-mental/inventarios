@@ -185,6 +185,10 @@ try { db.exec("ALTER TABLE products ADD COLUMN unit_type TEXT DEFAULT 'UNIDAD'")
 try { db.exec("ALTER TABLE products ADD COLUMN brand TEXT DEFAULT 'GENERAL'"); } catch (e) {}
 try { db.exec("ALTER TABLE products ADD COLUMN oem_codes TEXT"); } catch (e) {}
 try { db.exec("ALTER TABLE products ADD COLUMN supplier_name TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE products ADD COLUMN location_shelf TEXT DEFAULT ''"); } catch (e) {}
+try { db.exec("ALTER TABLE products ADD COLUMN location_row TEXT DEFAULT ''"); } catch (e) {}
+try { db.exec("ALTER TABLE products ADD COLUMN location_bin TEXT DEFAULT ''"); } catch (e) {}
+try { db.exec("ALTER TABLE products ADD COLUMN location_side TEXT DEFAULT ''"); } catch (e) {}
 
 try { db.exec("ALTER TABLE sale_details ADD COLUMN sheet_length_m REAL"); } catch (e) {}
 try { db.exec("ALTER TABLE sale_details ADD COLUMN sheet_count REAL"); } catch (e) {}
@@ -314,7 +318,7 @@ db.exec(`
 
 // Seed Roles, Users, Products, Customers, and Demo Data if not exists
 const seed = () => {
-  const roles = ['Admin', 'Vendedor'];
+  const roles = ['Admin', 'Vendedor', 'Admin2'];
   roles.forEach(roleName => {
     const exists = db.prepare('SELECT id FROM roles WHERE name = ?').get(roleName);
     if (!exists) {
@@ -324,6 +328,7 @@ const seed = () => {
   });
 
   const adminRole = db.prepare('SELECT id FROM roles WHERE name = ?').get('Admin') as { id: number };
+  const admin2Role = db.prepare('SELECT id FROM roles WHERE name = ?').get('Admin2') as { id: number };
   const vendedorRole = db.prepare('SELECT id FROM roles WHERE name = ?').get('Vendedor') as { id: number };
 
   const adminExists = db.prepare('SELECT count(*) as count FROM users WHERE username = ?').get('admin') as { count: number };
@@ -331,7 +336,15 @@ const seed = () => {
     console.log('Seeding admin user');
     const hashedPassword = bcrypt.hashSync('admin123', 10);
     db.prepare('INSERT INTO users (username, password, full_name, role_id) VALUES (?, ?, ?, ?)')
-      .run('admin', hashedPassword, 'Administrador Sistema', adminRole.id);
+      .run('admin', hashedPassword, 'Administrador Principal', adminRole.id);
+  }
+
+  const admin2Exists = db.prepare('SELECT count(*) as count FROM users WHERE username = ?').get('admin2') as { count: number };
+  if (admin2Exists.count === 0) {
+    console.log('Seeding admin2 user');
+    const hashedPassword = bcrypt.hashSync('admin123', 10);
+    db.prepare('INSERT INTO users (username, password, full_name, role_id) VALUES (?, ?, ?, ?)')
+      .run('admin2', hashedPassword, 'Administrador Secundario', admin2Role.id);
   }
 
   const vendedorExists = db.prepare('SELECT count(*) as count FROM users WHERE username = ?').get('vendedor') as { count: number };
@@ -443,7 +456,7 @@ const seed = () => {
     const defaultSettings = [
       ['company_name', 'AgroPartes Tractores S.R.L.'],
       ['company_nit', '1028495021'],
-      ['currency', 'Bs'],
+      ['currency', 'USD'],
       ['phone', '77889900'],
       ['address', 'Av. Agrícola Km 4, Zona Talleres Maquinaria Pesada'],
       ['tax_percentage', '13'],
@@ -455,6 +468,7 @@ const seed = () => {
       insertSetting.run(key, value);
     });
   }
+  db.prepare("UPDATE system_settings SET value = 'USD' WHERE key = 'currency' AND value IN ('Bs', 'BOB')").run();
   db.prepare('INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)').run('exchange_rate', '6.96');
   db.prepare('INSERT OR IGNORE INTO system_settings (key, value) VALUES (?, ?)').run('company_website', 'www.agropartestractores.com');
 
@@ -594,10 +608,12 @@ async function startServer() {
     });
   };
 
+  const isAdminRole = (role?: string | null) => role === 'Admin' || role === 'Admin2';
+
   const isAdmin = (req: any, res: any, next: any) => {
-    if (req.user.role !== 'Admin') {
-      console.warn(`[Auth] Access denied for user ${req.user.username} (Role: ${req.user.role})`);
-      return res.status(403).json({ error: 'Acceso denegado' });
+    if (!isAdminRole(req.user?.role)) {
+      console.warn(`[Auth] Access denied for user ${req.user?.username} (Role: ${req.user?.role})`);
+      return res.status(403).json({ error: 'Acceso denegado: solo administradores pueden realizar cambios en el sistema.' });
     }
     next();
   };
@@ -715,7 +731,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/customers', authenticateToken, (req: any, res) => {
+  app.post('/api/customers', authenticateToken, isAdmin, (req: any, res) => {
     const { name, email, phone, address } = req.body;
     console.log('Creating customer:', { name, email });
     try {
@@ -732,7 +748,7 @@ async function startServer() {
     }
   });
 
-  app.put('/api/customers/:id', authenticateToken, (req: any, res) => {
+  app.put('/api/customers/:id', authenticateToken, isAdmin, (req: any, res) => {
     const { name, email, phone, address } = req.body;
     try {
       db.prepare('UPDATE customers SET name = ?, email = ?, phone = ?, address = ? WHERE id = ?')
@@ -779,7 +795,8 @@ async function startServer() {
     const {
       name, description, price, cost_price, stock, min_stock, branch_stocks,
       category, brand, oem_codes, supplier_name, barcode, batch_number, expiry_date,
-      is_combo, combo_items, unit_type
+      is_combo, combo_items, unit_type,
+      location_shelf, location_row, location_bin, location_side
     } = req.body;
     console.log('Creating tractor part:', { name, price, stock, category, brand });
     try {
@@ -792,9 +809,10 @@ async function startServer() {
       const result = db.prepare(`
         INSERT INTO products (
           name, description, price, cost_price, stock, min_stock, branch_stocks, category,
-          brand, oem_codes, supplier_name, barcode, batch_number, expiry_date, is_combo, combo_items, unit_type
+          brand, oem_codes, supplier_name, barcode, batch_number, expiry_date, is_combo, combo_items, unit_type,
+          location_shelf, location_row, location_bin, location_side
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         name,
         description || null,
@@ -812,7 +830,11 @@ async function startServer() {
         expiry_date || '2030-12-31',
         is_combo ? 1 : 0,
         combo_items ? (typeof combo_items === 'string' ? combo_items : JSON.stringify(combo_items)) : null,
-        unit_type || 'UNIDAD'
+        unit_type || 'UNIDAD',
+        String(location_shelf || '').trim().toUpperCase(),
+        String(location_row || '').trim().toUpperCase(),
+        String(location_bin || '').trim().toUpperCase(),
+        String(location_side || '').trim().toUpperCase()
       );
       
       db.prepare('INSERT INTO inventory_movements (product_id, user_id, type, quantity, reason) VALUES (?, ?, ?, ?, ?)')
@@ -826,11 +848,139 @@ async function startServer() {
     }
   });
 
+  app.post('/api/products/bulk-import', authenticateToken, isAdmin, (req: any, res) => {
+    const { items, mode = 'upsert', clearFirst = false } = req.body || {};
+    if (!Array.isArray(items)) {
+      return res.status(400).json({ error: 'Se esperaba un arreglo de productos en items.' });
+    }
+
+    try {
+      const findByBarcode = db.prepare('SELECT id, stock FROM products WHERE barcode = ? AND active = 1 LIMIT 1');
+      const insertStmt = db.prepare(`
+        INSERT INTO products (
+          name, description, price, cost_price, stock, min_stock, branch_stocks, category,
+          brand, oem_codes, supplier_name, barcode, batch_number, expiry_date, is_combo, combo_items, unit_type,
+          location_shelf, location_row, location_bin, location_side, active
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, ?, 1)
+      `);
+      const updateStmt = db.prepare(`
+        UPDATE products
+        SET name = ?, description = ?, price = ?, cost_price = ?, stock = ?, branch_stocks = ?,
+            category = ?, brand = ?, oem_codes = ?, supplier_name = ?, batch_number = ?, unit_type = ?,
+            location_shelf = ?, location_row = ?, location_bin = ?, location_side = ?, active = 1
+        WHERE id = ?
+      `);
+
+      let inserted = 0;
+      let updated = 0;
+      let skipped = 0;
+
+      const runBatch = db.transaction((batch: any[]) => {
+        if (clearFirst && mode === 'replace_all') {
+          db.prepare('UPDATE products SET active = 0').run();
+        }
+
+        for (const item of batch) {
+          const cleanName = String(item?.name || '').trim();
+          if (!cleanName) {
+            skipped++;
+            continue;
+          }
+
+          const cleanCode = String(item?.barcode || '').trim();
+          const priceVal = Math.max(0, Number(item?.price || 0) || 0);
+          const costVal = item?.cost_price !== undefined && item?.cost_price !== null
+            ? Math.max(0, Number(item.cost_price) || 0)
+            : Number((priceVal * 0.65).toFixed(2));
+          const stockVal = Math.max(0, Number(item?.stock || 0) || 0);
+          const minStockVal = Math.max(0, Number(item?.min_stock ?? 0) || 0);
+          const branchStocksVal = JSON.stringify({
+            'Sucursal Central': stockVal,
+            'Sucursal Norte': 0,
+            'Sucursal Sur': 0,
+          });
+          const categoryVal = String(item?.category || 'MOTOR').trim();
+          const brandVal = String(item?.brand || 'GENERAL').trim();
+          const oemVal = String(item?.oem_codes || '').trim();
+          const supplierVal = String(item?.supplier_name || 'GENERAL').trim();
+          const unitVal = String(item?.unit_type || 'UNIDAD').trim();
+          const descVal = String(item?.description || '').trim();
+          const shelfVal = String(item?.location_shelf || '').trim().toUpperCase();
+          const rowVal = String(item?.location_row || '').trim().toUpperCase();
+          const binVal = String(item?.location_bin || '').trim().toUpperCase();
+          const sideVal = String(item?.location_side || '').trim().toUpperCase();
+
+          const existing = cleanCode ? (findByBarcode.get(cleanCode) as { id: number; stock: number } | undefined) : undefined;
+
+          if (existing) {
+            if (mode === 'insert_only') {
+              skipped++;
+              continue;
+            }
+            updateStmt.run(
+              cleanName,
+              descVal || null,
+              priceVal,
+              costVal,
+              stockVal,
+              branchStocksVal,
+              categoryVal,
+              brandVal,
+              oemVal,
+              supplierVal,
+              supplierVal,
+              unitVal,
+              shelfVal,
+              rowVal,
+              binVal,
+              sideVal,
+              existing.id
+            );
+            updated++;
+          } else {
+            const finalCode = cleanCode || `REP-${Date.now().toString().slice(-4)}-${inserted + updated + 1}`;
+            insertStmt.run(
+              cleanName,
+              descVal || null,
+              priceVal,
+              costVal,
+              stockVal,
+              minStockVal,
+              branchStocksVal,
+              categoryVal,
+              brandVal,
+              oemVal,
+              supplierVal,
+              finalCode,
+              supplierVal,
+              '2030-12-31',
+              unitVal,
+              shelfVal,
+              rowVal,
+              binVal,
+              sideVal
+            );
+            inserted++;
+          }
+        }
+      });
+
+      runBatch(items);
+      logAudit(req.user.id, 'BULK_IMPORT', 'PRODUCT', 0, `Migración masiva: ${inserted} nuevos, ${updated} actualizados, ${skipped} omitidos`);
+      res.json({ success: true, inserted, updated, skipped });
+    } catch (error: any) {
+      console.error('Error in bulk product import:', error);
+      res.status(500).json({ error: error.message });
+    }
+  });
+
   app.put('/api/products/:id', authenticateToken, isAdmin, (req: any, res) => {
     const {
       name, description, price, cost_price, stock, min_stock, branch_stocks,
       category, brand, oem_codes, supplier_name, barcode, batch_number, expiry_date,
-      is_combo, combo_items, unit_type
+      is_combo, combo_items, unit_type,
+      location_shelf, location_row, location_bin, location_side
     } = req.body;
     const oldProduct = db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id) as any;
     const costVal = cost_price !== undefined ? Number(cost_price) : (oldProduct?.cost_price || Number((Number(price) * 0.65).toFixed(2)));
@@ -838,12 +988,17 @@ async function startServer() {
     const stockVal = Number(Number(stock ?? oldProduct?.stock ?? 0).toFixed(2));
     const branchStocksVal = branch_stocks ? (typeof branch_stocks === 'string' ? branch_stocks : JSON.stringify(branch_stocks)) : (oldProduct?.branch_stocks || JSON.stringify({ 'Sucursal Central': stockVal, 'Sucursal Norte': 0, 'Sucursal Sur': 0 }));
     const supplierVal = supplier_name ?? oldProduct?.supplier_name ?? batch_number ?? oldProduct?.batch_number ?? 'GENERAL';
+    const shelfVal = location_shelf !== undefined ? String(location_shelf).trim().toUpperCase() : (oldProduct?.location_shelf || '');
+    const rowVal = location_row !== undefined ? String(location_row).trim().toUpperCase() : (oldProduct?.location_row || '');
+    const binVal = location_bin !== undefined ? String(location_bin).trim().toUpperCase() : (oldProduct?.location_bin || '');
+    const sideVal = location_side !== undefined ? String(location_side).trim().toUpperCase() : (oldProduct?.location_side || '');
     
     db.prepare(`
       UPDATE products
       SET name = ?, description = ?, price = ?, cost_price = ?, stock = ?, min_stock = ?, branch_stocks = ?,
           category = ?, brand = ?, oem_codes = ?, supplier_name = ?, barcode = ?, batch_number = ?, expiry_date = ?,
-          is_combo = ?, combo_items = ?, unit_type = ?
+          is_combo = ?, combo_items = ?, unit_type = ?,
+          location_shelf = ?, location_row = ?, location_bin = ?, location_side = ?
       WHERE id = ?
     `).run(
       name,
@@ -863,6 +1018,10 @@ async function startServer() {
       is_combo ? 1 : 0,
       combo_items ? (typeof combo_items === 'string' ? combo_items : JSON.stringify(combo_items)) : null,
       unit_type ?? oldProduct?.unit_type ?? 'UNIDAD',
+      shelfVal,
+      rowVal,
+      binVal,
+      sideVal,
       req.params.id
     );
     
@@ -895,7 +1054,7 @@ async function startServer() {
   });
 
   // Sales Routes
-  app.post('/api/sales', authenticateToken, (req: any, res) => {
+  app.post('/api/sales', authenticateToken, isAdmin, (req: any, res) => {
     const {
       items,
       total,
@@ -1021,15 +1180,15 @@ async function startServer() {
     }
   });
 
-  app.post('/api/sales/:id/cancel', authenticateToken, (req: any, res) => {
+  app.post('/api/sales/:id/cancel', authenticateToken, isAdmin, (req: any, res) => {
     const { reason } = req.body;
     const cancelReason = reason || 'Anulación solicitada por el usuario';
     const transaction = db.transaction(() => {
       const sale = db.prepare('SELECT * FROM sales WHERE id = ?').get(req.params.id) as any;
       if (!sale) throw new Error('Venta no encontrada');
       if (sale.status === 'CANCELLED') throw new Error('La venta ya está anulada');
-      if (req.user.role !== 'Admin' && sale.user_id !== req.user.id) {
-        throw new Error('Solo un administrador o el vendedor de la factura pueden anularla.');
+      if (!isAdminRole(req.user.role)) {
+        throw new Error('Solo un administrador puede anular facturas.');
       }
 
       const details = db.prepare('SELECT * FROM sale_details WHERE sale_id = ?').all(req.params.id) as any[];
@@ -1091,7 +1250,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/branches/transfer', authenticateToken, (req: any, res) => {
+  app.post('/api/branches/transfer', authenticateToken, isAdmin, (req: any, res) => {
     const { product_id, from_branch, to_branch, quantity, notes } = req.body;
     const qty = Number(quantity);
 
@@ -1154,7 +1313,7 @@ async function startServer() {
     `;
     let params: any[] = [];
 
-    if (req.user.role !== 'Admin') {
+    if (!isAdminRole(req.user.role)) {
       query += ' WHERE s.user_id = ?';
       params.push(req.user.id);
     }
@@ -1239,7 +1398,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/cash/open', authenticateToken, (req: any, res) => {
+  app.post('/api/cash/open', authenticateToken, isAdmin, (req: any, res) => {
     const { opening_amount, notes } = req.body;
     try {
       const existing = db.prepare("SELECT id FROM cash_sessions WHERE status = 'OPEN'").get();
@@ -1257,7 +1416,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/cash/movement', authenticateToken, (req: any, res) => {
+  app.post('/api/cash/movement', authenticateToken, isAdmin, (req: any, res) => {
     const { type, amount, reason } = req.body;
     try {
       const session = db.prepare("SELECT * FROM cash_sessions WHERE status = 'OPEN' ORDER BY opened_at DESC LIMIT 1").get() as any;
@@ -1283,7 +1442,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/cash/close', authenticateToken, (req: any, res) => {
+  app.post('/api/cash/close', authenticateToken, isAdmin, (req: any, res) => {
     const { closing_amount, expected_amount, notes } = req.body;
     try {
       const session = db.prepare("SELECT * FROM cash_sessions WHERE status = 'OPEN' ORDER BY opened_at DESC LIMIT 1").get() as any;
@@ -1430,7 +1589,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/quotations/:id/convert', authenticateToken, (req: any, res) => {
+  app.post('/api/quotations/:id/convert', authenticateToken, isAdmin, (req: any, res) => {
     try {
       db.prepare("UPDATE quotations SET status = 'CONVERTED' WHERE id = ?").run(req.params.id);
       res.json({ success: true });
@@ -1468,7 +1627,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/credits/pay', authenticateToken, (req: any, res) => {
+  app.post('/api/credits/pay', authenticateToken, isAdmin, (req: any, res) => {
     const { sale_id, amount, payment_method, notes } = req.body;
     const transaction = db.transaction(() => {
       const sale = db.prepare('SELECT * FROM sales WHERE id = ?').get(sale_id) as any;
@@ -1527,7 +1686,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/expenses', authenticateToken, (req: any, res) => {
+  app.post('/api/expenses', authenticateToken, isAdmin, (req: any, res) => {
     const { category, description, amount, expense_date, payment_method } = req.body;
     try {
       const dateStr = expense_date || new Date().toISOString().split('T')[0];
@@ -1639,12 +1798,9 @@ async function startServer() {
     res.json(settingsMap);
   });
 
-  app.post('/api/settings', authenticateToken, (req: any, res) => {
+  app.post('/api/settings', authenticateToken, isAdmin, (req: any, res) => {
     try {
       const { key, value } = req.body;
-      if (key !== 'exchange_rate' && req.user.role !== 'Admin') {
-        return res.status(403).json({ error: 'Acceso denegado: Se requiere rol de Administrador' });
-      }
       db.prepare('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)').run(key, String(value));
       logAudit(req.user.id, 'UPDATE', 'SETTINGS', null, `Configuración actualizada: ${key} = ${value}`);
       res.json({ success: true });
@@ -1664,7 +1820,7 @@ async function startServer() {
     `).get(req.params.id) as any;
 
     if (!sale) return res.status(404).json({ error: 'Venta no encontrada' });
-    if (req.user.role !== 'Admin' && sale.user_id !== req.user.id) {
+    if (!isAdminRole(req.user.role) && sale.user_id !== req.user.id) {
       return res.status(403).json({ error: 'Acceso denegado' });
     }
 
@@ -1714,7 +1870,7 @@ async function startServer() {
       `).all();
 
       const systemInfo = {
-        currency: 'Boliviano (Bs)',
+        currency: 'Dólar Estadounidense ($ USD)',
         backupMethod: 'El sistema utiliza una base de datos SQLite (sales_system.db). Los respaldos se realizan mediante la exportación manual del archivo de base de datos desde la sección de Configuración.',
         lastUpdate: new Date().toISOString()
       };
@@ -1757,7 +1913,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/purchases', authenticateToken, (req: any, res) => {
+  app.post('/api/purchases', authenticateToken, isAdmin, (req: any, res) => {
     const { supplier_id, warehouse, purchase_date, number, total, observations, details } = req.body;
     
     const transaction = db.transaction(() => {
@@ -1810,7 +1966,7 @@ async function startServer() {
   // Dashboard Stats
   app.get('/api/stats', authenticateToken, (req: any, res) => {
     try {
-      const isSeller = req.user.role !== 'Admin';
+      const isSeller = !isAdminRole(req.user.role);
       const userId = req.user.id;
       console.log(`[Stats] Fetching stats for user: ${req.user.username} (Role: ${req.user.role})`);
 

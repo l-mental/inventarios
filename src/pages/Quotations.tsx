@@ -8,16 +8,15 @@ import {
   MONTANO_DEFAULTS,
   QuotationPdfPayload,
   downloadQuotationPdf,
-  numeroALetrasBolivianos,
+  numeroALetrasDolares,
   openQuotationPdfInNewTab,
   preloadQuotationAssets,
   shareQuotationPdfViaWhatsApp,
 } from '../lib/quotationPdf';
 import {
   ArrowLeft,
-  ArrowRight,
   CheckCircle2,
-  Coins,
+  DollarSign,
   Download,
   ExternalLink,
   FileText,
@@ -27,7 +26,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
-  Save,
+  RotateCcw,
   Search,
   ShoppingCart,
   Trash2,
@@ -41,25 +40,10 @@ interface QuoteItem {
   productId: number;
   code: string;
   description: string;
-  basePrice: number; // Original catalog price
-  unitPrice: number; // Computed or manually edited unit price in Bs
+  basePrice: number; // Original catalog price in USD
+  unitPrice: number; // Editable unit price in USD
   quantity: number;
   manualPrice: boolean;
-}
-
-type CurrencyMode = 'BS_DIRECT' | 'USD_TO_BS' | 'BS_SCALED';
-
-const BASE_REFERENCE_TC = 6.96;
-
-function computeUnitPrice(basePrice: number, tc: number, mode: CurrencyMode): number {
-  const safeTc = tc > 0 ? tc : BASE_REFERENCE_TC;
-  if (mode === 'USD_TO_BS') {
-    return Number((basePrice * safeTc).toFixed(2));
-  }
-  if (mode === 'BS_SCALED') {
-    return Number((basePrice * (safeTc / BASE_REFERENCE_TC)).toFixed(2));
-  }
-  return Number(basePrice.toFixed(2));
 }
 
 function formatDateLatam(date = new Date()): string {
@@ -71,32 +55,19 @@ function formatDateLatam(date = new Date()): string {
 
 export default function Quotations() {
   const { user } = useAuth();
-  const { settings, updateSetting } = useSettings();
+  const { updateSetting } = useSettings();
   const { apiFetch } = useApi();
   const location = useLocation();
   const navigate = useNavigate();
 
   const [activeView, setActiveView] = useState<'builder' | 'history'>('builder');
-  const [step, setStep] = useState<'exchange_rate' | 'editor'>('exchange_rate');
 
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const [loading, setLoading] = useState(false);
-  const [savingRate, setSavingRate] = useState(false);
 
-  // Step 1: Exchange Rate state BEFORE creating a quotation
-  const [exchangeRateInput, setExchangeRateInput] = useState<string>(
-    settings.exchange_rate || '6.96'
-  );
-  const [currencyMode, setCurrencyMode] = useState<CurrencyMode>('BS_DIRECT');
-
-  const exchangeRate = useMemo(() => {
-    const parsed = parseFloat(exchangeRateInput);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : BASE_REFERENCE_TC;
-  }, [exchangeRateInput]);
-
-  // Step 2: Quotation Editor state
+  // Quotation Editor state (all prices in USD)
   const [quoteNumber, setQuoteNumber] = useState<string>('11001');
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState<string>('');
@@ -114,6 +85,7 @@ export default function Quotations() {
   const [observations, setObservations] = useState<string>('');
   const [discountInput, setDiscountInput] = useState<string>('0');
   const [paidInput, setPaidInput] = useState<string>('0');
+  const [targetTotalInput, setTargetTotalInput] = useState<string>('');
 
   const [items, setItems] = useState<QuoteItem[]>([]);
   const [productSearch, setProductSearch] = useState('');
@@ -142,9 +114,6 @@ export default function Quotations() {
       setCustomers(custs);
       setQuotations(quots);
 
-      if (sysSettings?.exchange_rate) {
-        setExchangeRateInput(String(sysSettings.exchange_rate));
-      }
       if (sysSettings?.company_name) updateSetting('company_name', sysSettings.company_name);
       if (sysSettings?.address) updateSetting('address', sysSettings.address);
       if (sysSettings?.phone) updateSetting('phone', sysSettings.phone);
@@ -180,8 +149,8 @@ export default function Quotations() {
         productId: ci.product.id,
         code: ci.product.barcode || String(ci.product.id).padStart(4, '0'),
         description: ci.product.name,
-        basePrice: Number(ci.product.price),
-        unitPrice: computeUnitPrice(Number(ci.product.price), exchangeRate, currencyMode),
+        basePrice: Number(Number(ci.product.price).toFixed(2)),
+        unitPrice: Number(Number(ci.product.price).toFixed(2)),
         quantity: ci.quantity,
         manualPrice: false,
       }));
@@ -189,8 +158,7 @@ export default function Quotations() {
       if (state.customerId) {
         setSelectedCustomerId(state.customerId);
       }
-      // Show Step 1 (Exchange Rate) first before finalizing quote so user always sees/sets TC before quoting!
-      setStep('exchange_rate');
+      setActiveView('builder');
     }
   }, [location.state]);
 
@@ -208,58 +176,12 @@ export default function Quotations() {
     }
   }, [selectedCustomerId, customers]);
 
-  // Recalculate non-manual item prices whenever exchangeRate or currencyMode changes
-  useEffect(() => {
-    setItems(prev =>
-      prev.map(it =>
-        it.manualPrice
-          ? it
-          : {
-              ...it,
-              unitPrice: computeUnitPrice(it.basePrice, exchangeRate, currencyMode),
-            }
-      )
-    );
-  }, [exchangeRate, currencyMode]);
-
   useEffect(() => {
     if (feedback) {
       const t = setTimeout(() => setFeedback(null), 6000);
       return () => clearTimeout(t);
     }
   }, [feedback]);
-
-  const handleSaveDefaultExchangeRate = async () => {
-    setSavingRate(true);
-    try {
-      const val = exchangeRate.toFixed(2);
-      await apiFetch('/api/settings', {
-        method: 'POST',
-        body: JSON.stringify({ key: 'exchange_rate', value: val }),
-      });
-      updateSetting('exchange_rate', val);
-      setExchangeRateInput(val);
-      setFeedback({ type: 'success', text: `Tipo de cambio predeterminado guardado: 1 USD = ${val} Bs` });
-    } catch (err: any) {
-      setFeedback({ type: 'error', text: err.message });
-    } finally {
-      setSavingRate(false);
-    }
-  };
-
-  const handleConfirmRateAndContinue = async () => {
-    const val = exchangeRate.toFixed(2);
-    updateSetting('exchange_rate', val);
-    try {
-      await apiFetch('/api/settings', {
-        method: 'POST',
-        body: JSON.stringify({ key: 'exchange_rate', value: val }),
-      });
-    } catch {
-      // ignore if offline
-    }
-    setStep('editor');
-  };
 
   const brands = useMemo(() => {
     const set = new Set(products.map(p => p.brand || 'GENERAL'));
@@ -283,6 +205,7 @@ export default function Quotations() {
 
   const addProduct = (product: Product) => {
     setSavedQuotationInfo(null);
+    const catalogUsd = Number(Number(product.price).toFixed(2));
     setItems(prev => {
       const existing = prev.find(i => i.productId === product.id && !i.manualPrice);
       if (existing) {
@@ -297,8 +220,8 @@ export default function Quotations() {
           productId: product.id,
           code: product.barcode || String(product.id).padStart(4, '0'),
           description: product.name,
-          basePrice: Number(product.price),
-          unitPrice: computeUnitPrice(Number(product.price), exchangeRate, currencyMode),
+          basePrice: catalogUsd,
+          unitPrice: catalogUsd,
           quantity: 1,
           manualPrice: false,
         },
@@ -320,19 +243,83 @@ export default function Quotations() {
     );
   };
 
+  const resetItemPrice = (key: string) => {
+    setSavedQuotationInfo(null);
+    setItems(prev =>
+      prev.map(i => (i.key === key ? { ...i, unitPrice: i.basePrice, manualPrice: false } : i))
+    );
+  };
+
   const removeItem = (key: string) => {
     setSavedQuotationInfo(null);
     setItems(prev => prev.filter(i => i.key !== key));
   };
 
   const subtotal = useMemo(
-    () => items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0),
+    () => Number(items.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0).toFixed(2)),
     [items]
   );
   const discount = Math.max(0, Math.min(subtotal, parseFloat(discountInput) || 0));
   const total = Math.max(0, Number((subtotal - discount).toFixed(2)));
   const paidAmount = Math.max(0, Math.min(total, parseFloat(paidInput) || 0));
   const balanceAmount = Math.max(0, Number((total - paidAmount).toFixed(2)));
+  const hasAnyModifiedPrice = useMemo(
+    () => items.some(it => it.manualPrice || Math.abs(it.unitPrice - it.basePrice) > 0.001),
+    [items]
+  );
+
+  const handleApplyTargetTotal = () => {
+    const target = parseFloat(targetTotalInput);
+    if (!Number.isFinite(target) || target < 0 || items.length === 0) return;
+
+    const currentSub = items.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+    if (currentSub <= 0) {
+      const totalQty = items.reduce((s, i) => s + i.quantity, 0) || 1;
+      const uniform = Number((target / totalQty).toFixed(2));
+      setItems(prev => prev.map(it => ({ ...it, unitPrice: uniform, manualPrice: true })));
+      setDiscountInput('0');
+      setTargetTotalInput('');
+      return;
+    }
+
+    const factor = target / currentSub;
+    const scaled = items.map(it => ({
+      ...it,
+      unitPrice: Math.max(0, Number((it.unitPrice * factor).toFixed(2))),
+      manualPrice: true,
+    }));
+
+    const scaledSum = scaled.reduce((s, i) => s + i.quantity * i.unitPrice, 0);
+    const diff = Number((target - scaledSum).toFixed(2));
+    if (Math.abs(diff) > 0.001) {
+      const singleIdx = scaled.findIndex(i => i.quantity === 1 && i.unitPrice + diff >= 0);
+      if (singleIdx >= 0) {
+        scaled[singleIdx] = {
+          ...scaled[singleIdx],
+          unitPrice: Number((scaled[singleIdx].unitPrice + diff).toFixed(2)),
+        };
+        setDiscountInput('0');
+      } else if (diff < 0) {
+        setDiscountInput(Math.abs(diff).toFixed(2));
+      } else {
+        setDiscountInput('0');
+      }
+    } else {
+      setDiscountInput('0');
+    }
+
+    setItems(scaled);
+    setSavedQuotationInfo(null);
+    setTargetTotalInput('');
+    setFeedback({ type: 'success', text: `Precios de la cotización ajustados a $${target.toFixed(2)} USD.` });
+  };
+
+  const handleResetAllPrices = () => {
+    setItems(prev => prev.map(it => ({ ...it, unitPrice: it.basePrice, manualPrice: false })));
+    setDiscountInput('0');
+    setTargetTotalInput('');
+    setSavedQuotationInfo(null);
+  };
 
   const currentPdfPayload: QuotationPdfPayload = useMemo(
     () => ({
@@ -353,12 +340,10 @@ export default function Quotations() {
         subtotal: Number((i.quantity * i.unitPrice).toFixed(2)),
       })),
       observations: observations.trim(),
-      exchangeRate,
-      currencyMode,
       tractorModel: tractorModel.trim() || 'REPUESTOS',
       saleCondition: saleCondition.trim() || 'Stock',
       validityLabel: validityLabel.trim() || `${validityDays} días`,
-      subtotal: Number(subtotal.toFixed(2)),
+      subtotal,
       discount: Number(discount.toFixed(2)),
       total,
       paidAmount: Number(paidAmount.toFixed(2)),
@@ -381,8 +366,6 @@ export default function Quotations() {
       user,
       items,
       observations,
-      exchangeRate,
-      currencyMode,
       tractorModel,
       saleCondition,
       validityLabel,
@@ -392,7 +375,6 @@ export default function Quotations() {
       total,
       paidAmount,
       balanceAmount,
-      settings,
     ]
   );
 
@@ -422,8 +404,6 @@ export default function Quotations() {
         subtotal: Number(d.subtotal || 0),
       })),
       observations: q.observations || q.notes || '',
-      exchangeRate: Number(q.exchange_rate || exchangeRate || 6.96),
-      currencyMode: q.currency_mode || 'BS_DIRECT',
       tractorModel: q.tractor_model || 'REPUESTOS',
       saleCondition: q.sale_condition || 'Stock',
       validityLabel: q.validity_label || '7 días',
@@ -461,8 +441,7 @@ export default function Quotations() {
           customer_city: currentPdfPayload.customerAddress,
           customer_email: currentPdfPayload.customerEmail,
           quote_number: currentPdfPayload.quoteNumber,
-          exchange_rate: exchangeRate,
-          currency_mode: currencyMode,
+          currency_mode: 'USD',
           tractor_model: currentPdfPayload.tractorModel,
           sale_condition: currentPdfPayload.saleCondition,
           validity_label: currentPdfPayload.validityLabel,
@@ -499,7 +478,7 @@ export default function Quotations() {
 
       setFeedback({
         type: 'success',
-        text: `Cotización N° ${finalNumber} guardada y PDF descargado correctamente.`,
+        text: `Cotización N° ${finalNumber} guardada ($${finalPayload.total.toFixed(2)} USD) y PDF descargado.`,
       });
       await fetchData();
     } catch (err: any) {
@@ -526,8 +505,6 @@ export default function Quotations() {
   };
 
   const handleLoadIntoEditor = (q: Quotation) => {
-    setExchangeRateInput(String(q.exchange_rate || settings.exchange_rate || '6.96'));
-    setCurrencyMode(q.currency_mode || 'BS_DIRECT');
     setSelectedCustomerId(q.customer_id || null);
     setCustomerName(q.customer_name || '');
     setCustomerCode(q.customer_code || (q.customer_id ? String(q.customer_id).padStart(3, '0') : 'S/N'));
@@ -542,6 +519,7 @@ export default function Quotations() {
     setObservations(q.observations || q.notes || '');
     setDiscountInput(String(q.discount_amount || 0));
     setPaidInput(String(q.paid_amount || 0));
+    setTargetTotalInput('');
 
     const loadedItems: QuoteItem[] = (q.details || []).map((d, i) => ({
       key: `${d.product_id}-${i}-${Date.now()}`,
@@ -551,12 +529,11 @@ export default function Quotations() {
       basePrice: Number(d.unit_price),
       unitPrice: Number(d.unit_price),
       quantity: Number(d.quantity),
-      manualPrice: true,
+      manualPrice: false,
     }));
     setItems(loadedItems);
     setSavedQuotationInfo(null);
     setActiveView('builder');
-    setStep('exchange_rate');
   };
 
   const handleNewBlankQuotation = () => {
@@ -576,9 +553,9 @@ export default function Quotations() {
     setObservations('');
     setDiscountInput('0');
     setPaidInput('0');
+    setTargetTotalInput('');
     setItems([]);
     setActiveView('builder');
-    setStep('exchange_rate');
   };
 
   const filteredHistory = useMemo(() => {
@@ -620,16 +597,17 @@ export default function Quotations() {
             <FileText className="w-6 h-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl sm:text-2xl font-display font-black uppercase tracking-tight text-slate-900 dark:text-white">
                 Ventana de Cotizaciones PDF
               </h1>
-              <span className="px-2.5 py-0.5 rounded bg-blue-500/10 border border-blue-500/20 text-blue-600 dark:text-blue-400 text-[10px] font-black uppercase tracking-wider tabular-nums">
-                T.C. 1 USD = {exchangeRate.toFixed(2)} Bs
+              <span className="px-2.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/20 text-emerald-600 dark:text-emerald-400 text-[10px] font-black uppercase tracking-wider flex items-center gap-1">
+                <DollarSign className="w-3 h-3" />
+                Precios en Dólares ($ USD)
               </span>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-              Configura el tipo de cambio, genera cotizaciones en PDF oficial y envíalas directo por WhatsApp
+              Modifica los precios en dólares ($ USD) al cotizar, genera el PDF oficial y envíalo directo por WhatsApp
             </p>
           </div>
         </div>
@@ -646,9 +624,7 @@ export default function Quotations() {
 
           <button
             type="button"
-            onClick={() => {
-              setActiveView('builder');
-            }}
+            onClick={() => setActiveView('builder')}
             className={`px-4 py-2.5 rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-2 transition-all ${
               activeView === 'builder'
                 ? 'bg-brand text-white shadow-md shadow-brand/20'
@@ -701,7 +677,7 @@ export default function Quotations() {
                 Historial de Cotizaciones Emitidas
               </h2>
               <p className="text-xs text-slate-500">
-                Descarga el PDF oficial, compártelo por WhatsApp o cárgalo al mostrador POS para facturar.
+                Descarga el PDF oficial en dólares ($), compártelo por WhatsApp o cárgalo al mostrador POS para facturar.
               </p>
             </div>
             <div className="relative w-full sm:w-80">
@@ -747,8 +723,8 @@ export default function Quotations() {
                         >
                           {q.status === 'CONVERTED' ? 'Facturada' : 'Pendiente'}
                         </span>
-                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-blue-500/10 text-blue-600 dark:text-blue-400">
-                          T.C. {qPayload.exchangeRate.toFixed(2)} Bs
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                          USD ($)
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -763,7 +739,7 @@ export default function Quotations() {
                       <div className="mr-3 text-right">
                         <p className="text-[9px] font-black uppercase text-slate-400">Total Cotizado</p>
                         <p className="text-lg font-display font-black text-slate-900 dark:text-white tabular-nums">
-                          Bs {qPayload.total.toFixed(2)}
+                          ${qPayload.total.toFixed(2)} USD
                         </p>
                       </div>
 
@@ -819,243 +795,63 @@ export default function Quotations() {
             </div>
           )}
         </div>
-      ) : step === 'exchange_rate' ? (
-        /* STEP 1: MANDATORY EXCHANGE RATE CONFIGURATION BEFORE QUOTING */
-        <div className="max-w-4xl mx-auto">
-          <div className="tech-card p-4 sm:p-8 space-y-6 border border-slate-200 dark:border-slate-800 shadow-xl">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 border-b border-slate-200 dark:border-slate-800 pb-5">
-              <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-brand/10 border border-brand/20 text-brand flex items-center justify-center shrink-0">
-                <Coins className="w-6 h-6 sm:w-7 sm:h-7" />
-              </div>
-              <div className="min-w-0">
-                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-brand block">
-                  Paso 1 · Antes de Cotizar
-                </span>
-                <h2 className="text-lg sm:text-2xl font-display font-black uppercase text-slate-900 dark:text-white leading-tight mt-0.5">
-                  Tipo de Cambio para la Cotización
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                  Verifica o modifica el tipo de cambio vigente antes de armar tu cotización. Este valor se aplicará a los precios y aparecerá reflejado en el PDF.
-                </p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-              <div className="lg:col-span-5 min-w-0 p-4 sm:p-5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex flex-col justify-between gap-4">
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <label className="text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                      Tipo de Cambio (USD → Bs)
-                    </label>
-                    <span className="text-[10px] font-bold text-slate-400 whitespace-nowrap">Ref: 6.96 Bs</span>
-                  </div>
-
-                  <div className="flex items-stretch w-full rounded-xl bg-white dark:bg-slate-900 border-2 border-brand/40 focus-within:border-brand overflow-hidden shadow-sm">
-                    <span className="px-3 sm:px-3.5 bg-slate-900 dark:bg-slate-950 text-white font-mono font-black text-xs flex items-center whitespace-nowrap shrink-0">
-                      1 USD =
-                    </span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0.1"
-                      value={exchangeRateInput}
-                      onChange={e => setExchangeRateInput(e.target.value)}
-                      className="w-full min-w-0 flex-1 bg-transparent px-3 py-3 outline-none font-mono font-black text-xl sm:text-2xl text-slate-900 dark:text-white text-right tabular-nums"
-                    />
-                    <span className="px-3 sm:px-3.5 bg-slate-100 dark:bg-slate-800 border-l border-slate-200 dark:border-slate-700 text-slate-800 dark:text-white font-mono font-black text-xs flex items-center whitespace-nowrap shrink-0">
-                      Bs
-                    </span>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2">
-                    {['6.96', '7.00', '7.50', '8.50', '9.50', '10.50'].map(preset => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => setExchangeRateInput(preset)}
-                        className={`py-2 px-2 rounded-lg text-xs font-mono font-black border transition-all text-center whitespace-nowrap ${
-                          Number(exchangeRateInput).toFixed(2) === preset
-                            ? 'bg-brand text-white border-brand shadow-sm'
-                            : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-brand/50'
-                        }`}
-                      >
-                        {preset} Bs
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSaveDefaultExchangeRate}
-                  disabled={savingRate}
-                  className="w-full py-2.5 px-4 rounded-xl bg-slate-200/80 dark:bg-slate-700 hover:bg-slate-300 dark:hover:bg-slate-600 text-slate-800 dark:text-white text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-all"
-                >
-                  <Save className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{savingRate ? 'Guardando...' : 'Guardar como T.C. Predeterminado'}</span>
-                </button>
-              </div>
-
-              <div className="lg:col-span-7 min-w-0 flex flex-col justify-between gap-2.5">
-                <label className="block text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  ¿Cómo aplicar este Tipo de Cambio a los repuestos?
-                </label>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrencyMode('BS_DIRECT')}
-                  className={`w-full text-left p-3.5 rounded-xl border-2 transition-all flex items-start gap-3 ${
-                    currencyMode === 'BS_DIRECT'
-                      ? 'border-brand bg-brand/5 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                    currencyMode === 'BS_DIRECT' ? 'border-brand bg-brand' : 'border-slate-300 dark:border-slate-600'
-                  }`}>
-                    {currencyMode === 'BS_DIRECT' && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-black uppercase text-slate-900 dark:text-white">
-                      1. Catálogo ya en Bolivianos (mostrar T.C. en PDF)
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Usa el precio exacto del catálogo en Bs y registra T.C. {exchangeRate.toFixed(2)} Bs en el PDF.
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrencyMode('BS_SCALED')}
-                  className={`w-full text-left p-3.5 rounded-xl border-2 transition-all flex items-start gap-3 ${
-                    currencyMode === 'BS_SCALED'
-                      ? 'border-brand bg-brand/5 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                    currencyMode === 'BS_SCALED' ? 'border-brand bg-brand' : 'border-slate-300 dark:border-slate-600'
-                  }`}>
-                    {currencyMode === 'BS_SCALED' && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-black uppercase text-slate-900 dark:text-white">
-                      2. Ajustar precios proporcionalmente (vs base 6.96)
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Escala automáticamente los precios según la variación respecto a 6.96 (×{(exchangeRate / BASE_REFERENCE_TC).toFixed(3)}).
-                    </p>
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setCurrencyMode('USD_TO_BS')}
-                  className={`w-full text-left p-3.5 rounded-xl border-2 transition-all flex items-start gap-3 ${
-                    currencyMode === 'USD_TO_BS'
-                      ? 'border-brand bg-brand/5 shadow-sm'
-                      : 'border-slate-200 dark:border-slate-700 hover:border-slate-300'
-                  }`}
-                >
-                  <div className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                    currencyMode === 'USD_TO_BS' ? 'border-brand bg-brand' : 'border-slate-300 dark:border-slate-600'
-                  }`}>
-                    {currencyMode === 'USD_TO_BS' && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-black uppercase text-slate-900 dark:text-white">
-                      3. Multiplicar precio de lista (USD) × {exchangeRate.toFixed(2)} Bs
-                    </p>
-                    <p className="text-[11px] text-slate-500 mt-0.5">
-                      Convierte cada precio multiplicándolo directo por {exchangeRate.toFixed(2)} para mostrarlo en Bs.
-                    </p>
-                  </div>
-                </button>
-              </div>
-            </div>
-
-            {items.length > 0 && (
-              <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-500/30 text-xs font-bold text-amber-800 dark:text-amber-300">
-                Tienes {items.length} repuesto(s) precargados desde el POS. Al continuar se calcularán con T.C. {exchangeRate.toFixed(2)} Bs.
-              </div>
-            )}
-
-            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setActiveView('history')}
-                className="w-full sm:w-auto px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
-              >
-                Ver Cotizaciones Guardadas
-              </button>
-
-              <button
-                type="button"
-                onClick={handleConfirmRateAndContinue}
-                className="w-full sm:w-auto px-6 py-3.5 bg-brand hover:bg-brand/90 text-white rounded-xl font-black uppercase tracking-[0.12em] text-xs shadow-lg shadow-brand/25 flex items-center justify-center gap-2.5 border-b-4 border-brand-muted active:scale-95 transition-all"
-              >
-                <span>Confirmar T.C. ({exchangeRate.toFixed(2)} Bs) y Realizar Cotización</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
-            </div>
-          </div>
-        </div>
       ) : (
-        /* STEP 2: FULL DEDICATED QUOTATION BUILDER + EXACT PDF PREVIEW */
+        /* QUOTATION BUILDER (USD ONLY) + EXACT PDF PREVIEW */
         <div className="space-y-5">
-          {/* Active Exchange Rate Banner (Editable anytime during quoting) */}
+          {/* Quick Price Control & Mode Banner */}
           <div className="bg-slate-900 text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 border border-slate-800 shadow-md">
             <div className="flex flex-wrap items-center gap-4">
               <div className="flex items-center gap-2.5">
-                <Coins className="w-5 h-5 text-amber-400" />
+                <DollarSign className="w-5 h-5 text-emerald-400" />
                 <div>
                   <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400">
-                    Tipo de Cambio Activo para esta Cotización
+                    Moneda de Cotización
                   </p>
-                  <p className="text-sm font-black font-mono text-amber-300">
-                    1 USD = {exchangeRate.toFixed(2)} Bs ·{' '}
+                  <p className="text-sm font-black font-mono text-emerald-300">
+                    DÓLARES AMERICANOS ($ USD) ·{' '}
                     <span className="text-slate-300 font-sans text-xs font-bold">
-                      {currencyMode === 'USD_TO_BS'
-                        ? 'Multiplicando lista × T.C.'
-                        : currencyMode === 'BS_SCALED'
-                          ? `Ajuste proporcional vs ${BASE_REFERENCE_TC}`
-                          : 'Precios directos en Bs'}
+                      Total Actual: ${total.toFixed(2)} USD
                     </span>
                   </p>
                 </div>
               </div>
 
+              {/* Adjust Final Quote Total Directly */}
               <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
-                <span className="text-[10px] font-black uppercase text-slate-400">Cambiar T.C.:</span>
+                <span className="text-[10px] font-black uppercase text-slate-300 whitespace-nowrap">
+                  Modificar Total ($):
+                </span>
                 <input
                   type="number"
                   step="0.01"
-                  min="0.1"
-                  value={exchangeRateInput}
-                  onChange={e => setExchangeRateInput(e.target.value)}
-                  className="w-20 bg-slate-950 border border-slate-600 rounded px-2 py-1 text-right font-mono font-black text-xs text-white"
+                  min="0"
+                  placeholder={total.toFixed(2)}
+                  value={targetTotalInput}
+                  onChange={e => setTargetTotalInput(e.target.value)}
+                  className="w-24 bg-slate-950 border border-slate-600 rounded px-2 py-1 text-right font-mono font-black text-xs text-white"
                 />
-                <select
-                  value={currencyMode}
-                  onChange={e => setCurrencyMode(e.target.value as CurrencyMode)}
-                  className="bg-slate-950 border border-slate-600 rounded px-2 py-1 text-[10px] font-bold text-slate-200"
+                <button
+                  type="button"
+                  disabled={items.length === 0}
+                  onClick={handleApplyTargetTotal}
+                  className="px-2.5 py-1 rounded bg-brand hover:bg-brand/90 text-white text-[10px] font-black uppercase tracking-wider disabled:opacity-50"
                 >
-                  <option value="BS_DIRECT">Directo Bs</option>
-                  <option value="BS_SCALED">Escala T.C.</option>
-                  <option value="USD_TO_BS">USD × T.C.</option>
-                </select>
+                  Aplicar
+                </button>
+                {hasAnyModifiedPrice && (
+                  <button
+                    type="button"
+                    onClick={handleResetAllPrices}
+                    title="Restaurar precios de catálogo"
+                    className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 text-amber-300"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
             </div>
 
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setStep('exchange_rate')}
-                className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-200 border border-slate-700"
-              >
-                Pantalla T.C.
-              </button>
               <button
                 type="button"
                 onClick={handleNewBlankQuotation}
@@ -1083,7 +879,7 @@ export default function Quotations() {
                     Cotización N° {savedQuotationInfo.quoteNumber} Generada en PDF
                   </h3>
                   <p className="text-xs text-emerald-100">
-                    Total: Bs {savedQuotationInfo.payload.total.toFixed(2)} · T.C. {savedQuotationInfo.payload.exchangeRate.toFixed(2)} Bs · El archivo PDF con formato oficial está listo para descargar o enviar por WhatsApp.
+                    Total: ${savedQuotationInfo.payload.total.toFixed(2)} USD · El archivo PDF con formato oficial está listo para descargar o enviar por WhatsApp.
                   </p>
                 </div>
               </div>
@@ -1281,31 +1077,31 @@ export default function Quotations() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-1">
-                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Descuento (Bs)</label>
+                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Descuento ($ USD)</label>
                     <input
                       type="number"
                       min="0"
-                      step="0.5"
+                      step="0.01"
                       value={discountInput}
                       onChange={e => setDiscountInput(e.target.value)}
                       className="tech-input py-2 text-xs font-mono font-bold text-right"
                     />
                   </div>
                   <div className="sm:col-span-1">
-                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Pagado / Adelanto (Bs)</label>
+                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Pagado / Adelanto ($ USD)</label>
                     <input
                       type="number"
                       min="0"
-                      step="0.5"
+                      step="0.01"
                       value={paidInput}
                       onChange={e => setPaidInput(e.target.value)}
                       className="tech-input py-2 text-xs font-mono font-bold text-right"
                     />
                   </div>
                   <div className="sm:col-span-1">
-                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Saldo Restante</label>
+                    <label className="block text-[10px] font-black uppercase text-slate-400 mb-1">Saldo Restante ($)</label>
                     <div className="px-3 py-2 rounded-lg bg-cyan-50 dark:bg-cyan-950/30 border border-cyan-200 dark:border-cyan-800 font-mono font-black text-xs text-cyan-700 dark:text-cyan-300 text-right">
-                      Bs {balanceAmount.toFixed(2)}
+                      ${balanceAmount.toFixed(2)}
                     </div>
                   </div>
                 </div>
@@ -1361,50 +1157,52 @@ export default function Quotations() {
                 </div>
 
                 <div className="max-h-56 overflow-y-auto custom-scrollbar divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
-                  {filteredProducts.slice(0, 40).map(p => {
-                    const priceBs = computeUnitPrice(Number(p.price), exchangeRate, currencyMode);
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => addProduct(p)}
-                        className="w-full p-2.5 hover:bg-brand/5 flex items-center justify-between gap-3 text-left transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-black text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-brand">
-                              {p.barcode || p.id}
-                            </span>
-                            <span className="text-[10px] font-bold text-slate-400 uppercase">{p.brand || 'GENERAL'}</span>
-                            <span className="text-[10px] text-slate-400">Stock: {p.stock}</span>
-                          </div>
-                          <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate mt-0.5">
-                            {p.name}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="font-mono font-black text-xs text-slate-900 dark:text-white">
-                            Bs {priceBs.toFixed(2)}
+                  {filteredProducts.slice(0, 40).map(p => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => addProduct(p)}
+                      className="w-full p-2.5 hover:bg-brand/5 flex items-center justify-between gap-3 text-left transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono font-black text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-brand">
+                            {p.barcode || p.id}
                           </span>
-                          <span className="w-7 h-7 rounded-lg bg-brand/10 text-brand flex items-center justify-center">
-                            <Plus className="w-4 h-4" />
-                          </span>
+                          <span className="text-[10px] font-bold text-slate-400 uppercase">{p.brand || 'GENERAL'}</span>
+                          <span className="text-[10px] text-slate-400">Stock: {p.stock}</span>
                         </div>
-                      </button>
-                    );
-                  })}
+                        <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate mt-0.5">
+                          {p.name}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono font-black text-xs text-slate-900 dark:text-white">
+                          ${Number(p.price).toFixed(2)} USD
+                        </span>
+                        <span className="w-7 h-7 rounded-lg bg-brand/10 text-brand flex items-center justify-center">
+                          <Plus className="w-4 h-4" />
+                        </span>
+                      </div>
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Selected Items Editable Table */}
+              {/* Selected Items Editable Table (Edit Unit Price in USD Anytime) */}
               <div className="tech-card p-5 space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-white flex items-center gap-2">
-                    <Package className="w-4 h-4 text-brand" />
-                    Detalle Cotizado ({items.length} ítems)
-                  </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-xs font-black uppercase tracking-widest text-slate-800 dark:text-white flex items-center gap-2">
+                      <Package className="w-4 h-4 text-brand" />
+                      Detalle Cotizado ({items.length} ítems)
+                    </h3>
+                    <p className="text-[10px] text-slate-400 mt-0.5">
+                      Modifica directamente el Precio Unit. ($) de cualquier repuesto para esta cotización
+                    </p>
+                  </div>
                   <span className="font-mono font-black text-sm text-brand">
-                    Total: Bs {total.toFixed(2)}
+                    Total: ${total.toFixed(2)} USD
                   </span>
                 </div>
 
@@ -1414,59 +1212,85 @@ export default function Quotations() {
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {items.map((item, index) => (
-                      <div
-                        key={item.key}
-                        className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3"
-                      >
-                        <div className="flex-1 min-w-[180px]">
-                          <p className="text-[10px] font-mono font-black text-brand">
-                            #{index + 1} · CÓD {item.code}
-                          </p>
-                          <p className="text-xs font-bold text-slate-900 dark:text-white line-clamp-1">
-                            {item.description}
-                          </p>
-                        </div>
+                    {items.map((item, index) => {
+                      const isEdited = Math.abs(item.unitPrice - item.basePrice) > 0.001;
+                      return (
+                        <div
+                          key={item.key}
+                          className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="flex-1 min-w-[180px]">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <p className="text-[10px] font-mono font-black text-brand">
+                                #{index + 1} · CÓD {item.code}
+                              </p>
+                              <span className="text-[10px] font-mono text-slate-400">
+                                Lista: ${item.basePrice.toFixed(2)}
+                              </span>
+                              {isEdited && (
+                                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[9px] font-black uppercase">
+                                  Precio Editado
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-xs font-bold text-slate-900 dark:text-white line-clamp-1">
+                              {item.description}
+                            </p>
+                          </div>
 
-                        <div className="flex items-center gap-2">
-                          <div>
-                            <span className="block text-[9px] font-black uppercase text-slate-400">Cant.</span>
-                            <input
-                              type="number"
-                              min="1"
-                              step="1"
-                              value={item.quantity}
-                              onChange={e => updateItemQty(item.key, parseFloat(e.target.value))}
-                              className="w-16 px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded font-mono font-bold text-xs text-center"
-                            />
+                          <div className="flex items-center gap-2">
+                            <div>
+                              <span className="block text-[9px] font-black uppercase text-slate-400 text-center">Cant.</span>
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                value={item.quantity}
+                                onChange={e => updateItemQty(item.key, parseFloat(e.target.value))}
+                                className="w-16 px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded font-mono font-bold text-xs text-center"
+                              />
+                            </div>
+                            <div>
+                              <span className="block text-[9px] font-black uppercase text-slate-400 text-right">Precio Unit. ($)</span>
+                              <div className="flex items-center bg-white dark:bg-slate-900 border border-brand/40 focus-within:border-brand rounded overflow-hidden">
+                                <span className="pl-2 text-[10px] font-mono font-black text-slate-400">$</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={item.unitPrice}
+                                  onChange={e => updateItemPrice(item.key, parseFloat(e.target.value))}
+                                  className="w-24 px-2 py-1 bg-transparent outline-none font-mono font-bold text-xs text-right"
+                                />
+                              </div>
+                            </div>
+                            <div className="text-right min-w-[74px]">
+                              <span className="block text-[9px] font-black uppercase text-slate-400">Total ($)</span>
+                              <span className="font-mono font-black text-xs text-slate-900 dark:text-white">
+                                ${(item.quantity * item.unitPrice).toFixed(2)}
+                              </span>
+                            </div>
+                            {isEdited && (
+                              <button
+                                type="button"
+                                title="Restaurar precio de lista"
+                                onClick={() => resetItemPrice(item.key)}
+                                className="p-1.5 text-amber-500 hover:text-amber-600 mt-3"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => removeItem(item.key)}
+                              className="p-1.5 text-slate-400 hover:text-rose-500 mt-3"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
-                          <div>
-                            <span className="block text-[9px] font-black uppercase text-slate-400">Precio Bs</span>
-                            <input
-                              type="number"
-                              min="0"
-                              step="0.01"
-                              value={item.unitPrice}
-                              onChange={e => updateItemPrice(item.key, parseFloat(e.target.value))}
-                              className="w-24 px-2 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded font-mono font-bold text-xs text-right"
-                            />
-                          </div>
-                          <div className="text-right min-w-[74px]">
-                            <span className="block text-[9px] font-black uppercase text-slate-400">Total</span>
-                            <span className="font-mono font-black text-xs text-slate-900 dark:text-white">
-                              {(item.quantity * item.unitPrice).toFixed(2)}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => removeItem(item.key)}
-                            className="p-1.5 text-slate-400 hover:text-rose-500 mt-3"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
 
@@ -1493,7 +1317,7 @@ export default function Quotations() {
                     Vista Previa Formato PDF Oficial
                   </p>
                   <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    N° {currentPdfPayload.quoteNumber} · T.C. {exchangeRate.toFixed(2)} Bs
+                    N° {currentPdfPayload.quoteNumber} · Total ${currentPdfPayload.total.toFixed(2)} USD
                   </p>
                 </div>
 
@@ -1526,169 +1350,166 @@ export default function Quotations() {
                 </div>
               </div>
 
-              {/* A4 / Letter White Document Sheet Preview */}
+              {/* Letter White Document Sheet Preview */}
               <div className="overflow-x-auto rounded-xl shadow-xl border border-slate-300 bg-white">
-              <div className="min-w-[540px] sm:min-w-0 bg-white text-slate-900 p-6 sm:p-8 text-[11px] leading-snug select-text">
-                {/* Header */}
-                <div className="flex items-start justify-between gap-4 mb-5">
-                  <div className="flex-1 text-center pt-2">
-                    <h2 className="text-3xl font-black tracking-tight text-black">COTIZACIÓN</h2>
-                  </div>
-                  <div className="border border-slate-700 rounded-lg px-4 py-3 text-center shrink-0">
-                    <p className="font-bold text-xs text-black">
-                      N° COTIZACIÓN : {currentPdfPayload.quoteNumber}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Customer Box & Company Emblem */}
-                <div className="grid grid-cols-12 gap-4 items-center mb-4">
-                  <div className="col-span-9 border border-slate-700 rounded-lg p-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px]">
-                    <div className="space-y-1">
-                      <p><span className="font-bold">Cliente:</span> {currentPdfPayload.customerName}</p>
-                      <p><span className="font-bold">Código Cliente:</span> {currentPdfPayload.customerCode}</p>
-                      <p><span className="font-bold">NIT/C.I. R.S.:</span> {currentPdfPayload.customerNit}</p>
-                      <p><span className="font-bold">Cel-Tel:</span> {currentPdfPayload.customerPhone}</p>
+                <div className="min-w-[540px] sm:min-w-0 bg-white text-slate-900 p-6 sm:p-8 text-[11px] leading-snug select-text">
+                  {/* Header */}
+                  <div className="flex items-start justify-between gap-4 mb-5">
+                    <div className="flex-1 text-center pt-2">
+                      <h2 className="text-3xl font-black tracking-tight text-black">COTIZACIÓN</h2>
                     </div>
-                    <div className="space-y-1">
-                      <p><span className="font-bold">Fecha:</span> {currentPdfPayload.dateFormatted}</p>
-                      <p><span className="font-bold">Dirección / Ciudad:</span> {currentPdfPayload.customerAddress}</p>
-                      <p><span className="font-bold">Correo:</span> {currentPdfPayload.customerEmail}</p>
-                      <p><span className="font-bold">Vendedor:</span> {currentPdfPayload.sellerName}</p>
+                    <div className="border border-slate-700 rounded-lg px-4 py-3 text-center shrink-0">
+                      <p className="font-bold text-xs text-black">
+                        N° COTIZACIÓN : {currentPdfPayload.quoteNumber}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="col-span-3 flex items-center justify-center">
+                  {/* Customer Box & Company Emblem */}
+                  <div className="grid grid-cols-12 gap-4 items-center mb-4">
+                    <div className="col-span-9 border border-slate-700 rounded-lg p-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px]">
+                      <div className="space-y-1">
+                        <p><span className="font-bold">Cliente:</span> {currentPdfPayload.customerName}</p>
+                        <p><span className="font-bold">Código Cliente:</span> {currentPdfPayload.customerCode}</p>
+                        <p><span className="font-bold">NIT/C.I. R.S.:</span> {currentPdfPayload.customerNit}</p>
+                        <p><span className="font-bold">Cel-Tel:</span> {currentPdfPayload.customerPhone}</p>
+                      </div>
+                      <div className="space-y-1">
+                        <p><span className="font-bold">Fecha:</span> {currentPdfPayload.dateFormatted}</p>
+                        <p><span className="font-bold">Dirección / Ciudad:</span> {currentPdfPayload.customerAddress}</p>
+                        <p><span className="font-bold">Correo:</span> {currentPdfPayload.customerEmail}</p>
+                        <p><span className="font-bold">Vendedor:</span> {currentPdfPayload.sellerName}</p>
+                      </div>
+                    </div>
+
+                    <div className="col-span-3 flex items-center justify-center">
+                      <img
+                        src="/assets/aistudio/image_a7848fea.png"
+                        alt="Montaño Tractor Partes y Servicios"
+                        className="w-24 sm:w-28 h-auto object-contain"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Salutation Banner */}
+                  <div className="border border-slate-700 rounded-md px-3 py-1.5 mb-3 text-[10px]">
+                    <p className="font-bold">De nuestras consideraciones:</p>
+                    <p>A continuación presentamos nuestra oferta para la provisión de los siguientes repuestos:</p>
+                  </div>
+
+                  {/* Detail Table */}
+                  <div className="border border-slate-800 overflow-hidden mb-3">
+                    <div className="bg-[#4b4b4b] text-white font-bold text-center py-1 text-[10px] tracking-wide">
+                      DETALLE DE COTIZACIÓN
+                    </div>
+                    <table className="w-full border-collapse text-[10px]">
+                      <thead>
+                        <tr className="bg-[#cdcdcd] font-bold text-black">
+                          <th className="border border-slate-700 py-1 px-1.5 text-center w-10">ITEM</th>
+                          <th className="border border-slate-700 py-1 px-1.5 text-center w-16">CÓDIGO</th>
+                          <th className="border border-slate-700 py-1 px-1.5 text-center w-16">CANTIDAD</th>
+                          <th className="border border-slate-700 py-1 px-2 text-center">DESCRIPCIÓN</th>
+                          <th className="border border-slate-700 py-1 px-1.5 text-right w-18">PRECIO ($)</th>
+                          <th className="border border-slate-700 py-1 px-1.5 text-right w-20">TOTAL USD</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {previewRows.map((r, i) => {
+                          const isFilled = Boolean(r.description);
+                          return (
+                            <tr key={r.key} className="h-6">
+                              <td className="border border-slate-700 px-1.5 text-center">{i + 1}</td>
+                              <td className="border border-slate-700 px-1.5 text-center font-mono">{isFilled ? r.code : ''}</td>
+                              <td className="border border-slate-700 px-1.5 text-center">{isFilled ? r.quantity : ''}</td>
+                              <td className="border border-slate-700 px-2 text-left uppercase">{isFilled ? r.description : ''}</td>
+                              <td className="border border-slate-700 px-1.5 text-right font-mono">
+                                {isFilled ? r.unitPrice.toFixed(2) : ''}
+                              </td>
+                              <td className="border border-slate-700 px-1.5 text-right font-mono font-bold">
+                                {isFilled ? (r.quantity * r.unitPrice).toFixed(2) : ''}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Lower Split: Obs + SON + Conditions | Totals + Address */}
+                  <div className="grid grid-cols-12 gap-4 items-start">
+                    <div className="col-span-7 space-y-2.5 text-[9.5px]">
+                      <div>
+                        <p>Obs: {currentPdfPayload.observations || 'SIN OBSERVACIONES'}</p>
+                      </div>
+
+                      <p className="font-bold uppercase pt-2">
+                        SON: {numeroALetrasDolares(currentPdfPayload.total)}
+                      </p>
+
+                      <div className="border-b border-slate-700 pb-0.5 w-60">
+                        <p className="font-bold">MODELO DEL TRACTOR</p>
+                        <p className="uppercase">{currentPdfPayload.tractorModel}</p>
+                      </div>
+
+                      <div className="border-b border-slate-700 pb-0.5 w-60">
+                        <p className="font-bold">CONDICIONES DE VENTA (STOCK O PEDIDO)</p>
+                        <p>{currentPdfPayload.saleCondition}</p>
+                      </div>
+
+                      <div className="border-b border-red-700 pb-0.5 w-60 text-red-700">
+                        <p className="font-bold">TIEMPO DE VALIDEZ</p>
+                        <p>{currentPdfPayload.validityLabel}</p>
+                      </div>
+
+                      <p className="font-bold text-[8.5px] pt-1">*PRECIOS SUJETOS A CAMBIO SIN PREVIO AVISO*</p>
+                    </div>
+
+                    <div className="col-span-5 space-y-4">
+                      <div className="border border-slate-700 text-[10px]">
+                        <div className="flex justify-between px-2.5 py-1 bg-[#e8e8e8] border-b border-slate-700 font-bold">
+                          <span>SUBTOTAL $</span>
+                          <span className="font-mono">{currentPdfPayload.subtotal.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between px-2.5 py-1 bg-[#e0e0e0] border-b border-slate-700 font-bold">
+                          <span>DESCUENTO $</span>
+                          <span className="font-mono">{currentPdfPayload.discount.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between px-2.5 py-1 bg-[#cccccc] border-b border-slate-700 font-bold">
+                          <span>TOTAL USD</span>
+                          <span className="font-mono">{currentPdfPayload.total.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between px-2.5 py-1 bg-[#fcf0cc] border-b border-slate-700 font-bold">
+                          <span>PAGADO $</span>
+                          <span className="font-mono">{currentPdfPayload.paidAmount.toFixed(2)}</span>
+                        </div>
+                        <div className="flex justify-between px-2.5 py-1 bg-[#cfecf4] font-bold">
+                          <span>SALDO $</span>
+                          <span className="font-mono">{currentPdfPayload.balanceAmount.toFixed(2)}</span>
+                        </div>
+                      </div>
+
+                      <div className="text-center space-y-1 text-[8.5px] text-slate-800 pt-2">
+                        <img
+                          src="/assets/fiatagri_logo.png"
+                          alt="FIATAGRI"
+                          className="w-20 h-auto object-contain mx-auto mb-1.5"
+                        />
+                        <p className="uppercase font-medium">{currentPdfPayload.companyAddress}</p>
+                        <p className="font-medium">{currentPdfPayload.companyPhone}</p>
+                        <p className="font-medium">{currentPdfPayload.companyWebsite}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom Tractor Brands Strip */}
+                  <div className="mt-5 pt-2">
                     <img
-                      src="/assets/aistudio/image_a7848fea.png"
-                      alt="Montaño Tractor Partes y Servicios"
-                      className="w-24 sm:w-28 h-auto object-contain"
+                      src="/assets/brands_strip.png"
+                      alt="Marcas de Tractores"
+                      className="w-full h-auto object-contain"
                     />
                   </div>
                 </div>
-
-                {/* Salutation Banner */}
-                <div className="border border-slate-700 rounded-md px-3 py-1.5 mb-3 text-[10px]">
-                  <p className="font-bold">De nuestras consideraciones:</p>
-                  <p>A continuación presentamos nuestra oferta para la provisión de los siguientes repuestos:</p>
-                </div>
-
-                {/* Detail Table */}
-                <div className="border border-slate-800 overflow-hidden mb-3">
-                  <div className="bg-[#4b4b4b] text-white font-bold text-center py-1 text-[10px] tracking-wide">
-                    DETALLE DE COTIZACIÓN
-                  </div>
-                  <table className="w-full border-collapse text-[10px]">
-                    <thead>
-                      <tr className="bg-[#cdcdcd] font-bold text-black">
-                        <th className="border border-slate-700 py-1 px-1.5 text-center w-10">ITEM</th>
-                        <th className="border border-slate-700 py-1 px-1.5 text-center w-16">CÓDIGO</th>
-                        <th className="border border-slate-700 py-1 px-1.5 text-center w-16">CANTIDAD</th>
-                        <th className="border border-slate-700 py-1 px-2 text-center">DESCRIPCIÓN</th>
-                        <th className="border border-slate-700 py-1 px-1.5 text-right w-16">PRECIO</th>
-                        <th className="border border-slate-700 py-1 px-1.5 text-right w-20">TOTAL BS</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {previewRows.map((r, i) => {
-                        const isFilled = Boolean(r.description);
-                        return (
-                          <tr key={r.key} className="h-6">
-                            <td className="border border-slate-700 px-1.5 text-center">{i + 1}</td>
-                            <td className="border border-slate-700 px-1.5 text-center font-mono">{isFilled ? r.code : ''}</td>
-                            <td className="border border-slate-700 px-1.5 text-center">{isFilled ? r.quantity : ''}</td>
-                            <td className="border border-slate-700 px-2 text-left uppercase">{isFilled ? r.description : ''}</td>
-                            <td className="border border-slate-700 px-1.5 text-right font-mono">
-                              {isFilled ? r.unitPrice.toFixed(2) : ''}
-                            </td>
-                            <td className="border border-slate-700 px-1.5 text-right font-mono font-bold">
-                              {isFilled ? (r.quantity * r.unitPrice).toFixed(2) : ''}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Lower Split: Obs + Exchange Rate + SON + Conditions | Totals + Address */}
-                <div className="grid grid-cols-12 gap-4 items-start">
-                  <div className="col-span-7 space-y-2.5 text-[9.5px]">
-                    <div>
-                      <p>Obs: {currentPdfPayload.observations || 'SIN OBSERVACIONES'}</p>
-                      <p className="font-bold text-blue-700 mt-0.5">
-                        Tipo de Cambio Aplicado: 1 USD = {exchangeRate.toFixed(2)} Bs
-                      </p>
-                    </div>
-
-                    <p className="font-bold uppercase pt-2">
-                      SON: {numeroALetrasBolivianos(currentPdfPayload.total)}
-                    </p>
-
-                    <div className="border-b border-slate-700 pb-0.5 w-60">
-                      <p className="font-bold">MODELO DEL TRACTOR</p>
-                      <p className="uppercase">{currentPdfPayload.tractorModel}</p>
-                    </div>
-
-                    <div className="border-b border-slate-700 pb-0.5 w-60">
-                      <p className="font-bold">CONDICIONES DE VENTA (STOCK O PEDIDO)</p>
-                      <p>{currentPdfPayload.saleCondition}</p>
-                    </div>
-
-                    <div className="border-b border-red-700 pb-0.5 w-60 text-red-700">
-                      <p className="font-bold">TIEMPO DE VALIDEZ</p>
-                      <p>{currentPdfPayload.validityLabel}</p>
-                    </div>
-
-                    <p className="font-bold text-[8.5px] pt-1">*PRECIOS SUJETOS A CAMBIO SIN PREVIO AVISO*</p>
-                  </div>
-
-                  <div className="col-span-5 space-y-4">
-                    <div className="border border-slate-700 text-[10px]">
-                      <div className="flex justify-between px-2.5 py-1 bg-[#e8e8e8] border-b border-slate-700 font-bold">
-                        <span>SUBTOTAL BS</span>
-                        <span className="font-mono">{currentPdfPayload.subtotal.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between px-2.5 py-1 bg-[#e0e0e0] border-b border-slate-700 font-bold">
-                        <span>DESCUENTO</span>
-                        <span className="font-mono">{currentPdfPayload.discount.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between px-2.5 py-1 bg-[#cccccc] border-b border-slate-700 font-bold">
-                        <span>TOTAL BS</span>
-                        <span className="font-mono">{currentPdfPayload.total.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between px-2.5 py-1 bg-[#fcf0cc] border-b border-slate-700 font-bold">
-                        <span>PAGADO BS</span>
-                        <span className="font-mono">{currentPdfPayload.paidAmount.toFixed(2)}</span>
-                      </div>
-                      <div className="flex justify-between px-2.5 py-1 bg-[#cfecf4] font-bold">
-                        <span>SALDO BS</span>
-                        <span className="font-mono">{currentPdfPayload.balanceAmount.toFixed(2)}</span>
-                      </div>
-                    </div>
-
-                    <div className="text-center space-y-1 text-[8.5px] text-slate-800 pt-2">
-                      <img
-                        src="/assets/fiatagri_logo.png"
-                        alt="FIATAGRI"
-                        className="w-20 h-auto object-contain mx-auto mb-1.5"
-                      />
-                      <p className="uppercase font-medium">{currentPdfPayload.companyAddress}</p>
-                      <p className="font-medium">{currentPdfPayload.companyPhone}</p>
-                      <p className="font-medium">{currentPdfPayload.companyWebsite}</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Bottom Tractor Brands Strip */}
-                <div className="mt-5 pt-2">
-                  <img
-                    src="/assets/brands_strip.png"
-                    alt="Marcas de Tractores"
-                    className="w-full h-auto object-contain"
-                  />
-                </div>
-              </div>
               </div>
             </div>
           </div>

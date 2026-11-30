@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
-import { Customer, Product, CashSession, Quotation } from '../types';
+import { Customer, Product, CashSession, Quotation, isAdminRole } from '../types';
 import PosQuotationModal from '../components/PosQuotationModal';
 import {
   TRACTOR_CATEGORIES,
@@ -19,24 +19,17 @@ import {
   Trash2,
   CheckCircle2,
   User as UserIcon,
-  QrCode,
-  Upload,
   X,
-  ShoppingBag,
-  RefreshCw,
   Wallet,
   FileText,
-  Split,
-  Clock,
   Award,
-  MessageCircle,
-  Printer,
   ArrowUpRight,
   ArrowDownLeft,
-  Copy,
-  Check,
   Wrench,
+  MapPin,
+  Lock,
 } from 'lucide-react';
+import { formatLocationCode } from '../lib/excelMigration';
 
 interface CartItem {
   cartKey: string;
@@ -45,7 +38,7 @@ interface CartItem {
 }
 
 export default function POS() {
-  const { formatPrice, settings } = useSettings();
+  const { formatPrice } = useSettings();
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
@@ -53,19 +46,8 @@ export default function POS() {
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('Todos');
   const [selectedBrand, setSelectedBrand] = useState<string>('Todos');
-  const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
-
-  // Payment methods: CASH, QR, MIXED, CREDIT
-  const [paymentMethod, setPaymentMethod] = useState<'CASH' | 'QR' | 'MIXED' | 'CREDIT'>('CASH');
-  const [mixedCashAmount, setMixedCashAmount] = useState<string>('');
-  const [creditInitialPay, setCreditInitialPay] = useState<string>('0');
   const [redeemPoints, setRedeemPoints] = useState(false);
-
-  // QR
-  const [qrCode, setQrCode] = useState<string | null>(null);
-  const [showQrModal, setShowQrModal] = useState(false);
-  const [isUploadingQr, setIsUploadingQr] = useState(false);
 
   // Cash Register (Arqueo de Caja)
   const [cashSession, setCashSession] = useState<CashSession | null>(null);
@@ -82,42 +64,24 @@ export default function POS() {
   const [showPosQuotationModal, setShowPosQuotationModal] = useState(false);
   const [activeQuotationId, setActiveQuotationId] = useState<number | null>(null);
 
-  // Post-Sale WhatsApp / Receipt Modal
-  const [lastReceipt, setLastReceipt] = useState<{
-    id: number;
-    type: 'VENTA' | 'PROFORMA';
-    customerName: string;
-    phone: string;
-    items: { name: string; code?: string; unit?: string; quantity: number; price: number }[];
-    subtotal: number;
-    discount: number;
-    total: number;
-    paymentMethod: string;
-    creditBalance?: number;
-  } | null>(null);
-  const [whatsappPhone, setWhatsappPhone] = useState('');
-  const [copiedReceipt, setCopiedReceipt] = useState(false);
-
   const { token, user } = useAuth();
   const { apiFetch } = useApi();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const isAdmin = user?.role === 'Admin';
+  const isAdmin = isAdminRole(user?.role);
 
   const fetchAllData = async () => {
     try {
-      const [prods, custs, sysSettings, cashData, quots] = await Promise.all([
+      const [prods, custs, cashData, quots] = await Promise.all([
         apiFetch('/api/products'),
         apiFetch('/api/customers'),
-        apiFetch('/api/settings'),
         apiFetch('/api/cash/current'),
         apiFetch('/api/quotations'),
       ]);
 
       setProducts(prods);
       setCustomers(custs);
-      if (sysSettings.payment_qr) setQrCode(sysSettings.payment_qr);
       setCashSession(cashData.session);
       setQuotations(quots);
     } catch (err: any) {
@@ -155,6 +119,7 @@ export default function POS() {
 
   const filteredProducts = products.filter(p => {
     const q = search.trim().toLowerCase();
+    const loc = formatLocationCode(p).toLowerCase();
     const matchesSearch =
       !q ||
       p.name.toLowerCase().includes(q) ||
@@ -162,7 +127,9 @@ export default function POS() {
       (p.barcode && p.barcode.toLowerCase().includes(q)) ||
       (p.oem_codes && p.oem_codes.toLowerCase().includes(q)) ||
       (p.brand && p.brand.toLowerCase().includes(q)) ||
-      (p.supplier_name && p.supplier_name.toLowerCase().includes(q));
+      (p.supplier_name && p.supplier_name.toLowerCase().includes(q)) ||
+      (loc && loc.includes(q)) ||
+      (p.location_shelf && p.location_shelf.toLowerCase().includes(q));
     const matchesCategory = selectedCategory === 'Todos' || p.category === selectedCategory;
     const matchesBrand = selectedBrand === 'Todos' || (p.brand || 'GENERAL') === selectedBrand;
     return matchesSearch && matchesCategory && matchesBrand;
@@ -222,102 +189,6 @@ export default function POS() {
   const discountAmount = (pointsToRedeem / 10) * 5;
   const total = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
 
-  const parsedMixedCash = Math.min(total, Math.max(0, parseFloat(mixedCashAmount) || 0));
-  const calculatedMixedQr = Math.max(0, Number((total - parsedMixedCash).toFixed(2)));
-
-  const parsedCreditInitial = Math.min(total, Math.max(0, parseFloat(creditInitialPay) || 0));
-  const calculatedCreditBalance = Math.max(0, Number((total - parsedCreditInitial).toFixed(2)));
-
-  const handleCheckout = async () => {
-    if (cart.length === 0) return;
-    if (paymentMethod === 'CREDIT' && !selectedCustomerId) {
-      setMessage({ type: 'error', text: 'Seleccione un cliente o taller registrado para habilitar venta al crédito.' });
-      return;
-    }
-
-    setLoading(true);
-    setMessage(null);
-
-    try {
-      const response = await apiFetch('/api/sales', {
-        method: 'POST',
-        body: JSON.stringify({
-          items: cart.map(item => ({
-            id: item.product.id,
-            quantity: item.quantity,
-            price: item.product.price,
-            measurement_summary: `${item.quantity} ${item.product.unit_type || 'UNIDAD'} · Cód ${item.product.barcode || item.product.id}`,
-          })),
-          total,
-          customer_id: selectedCustomerId,
-          payment_method: paymentMethod,
-          cash_amount:
-            paymentMethod === 'CASH'
-              ? total
-              : paymentMethod === 'MIXED'
-                ? parsedMixedCash
-                : paymentMethod === 'CREDIT'
-                  ? parsedCreditInitial
-                  : 0,
-          qr_amount: paymentMethod === 'QR' ? total : paymentMethod === 'MIXED' ? calculatedMixedQr : 0,
-          credit_amount: paymentMethod === 'CREDIT' ? calculatedCreditBalance : 0,
-          paid_amount: paymentMethod === 'CREDIT' ? parsedCreditInitial : total,
-          discount_amount: discountAmount,
-          points_redeemed: pointsToRedeem,
-        }),
-      });
-
-      if (activeQuotationId) {
-        await apiFetch(`/api/quotations/${activeQuotationId}/convert`, { method: 'POST' });
-        setActiveQuotationId(null);
-      }
-
-      const custName = selectedCustomer ? selectedCustomer.name : 'Consumidor Final';
-      const custPhone = selectedCustomer?.phone || '';
-      setWhatsappPhone(custPhone);
-      setLastReceipt({
-        id: response.id || Math.floor(Math.random() * 9000 + 1000),
-        type: 'VENTA',
-        customerName: custName,
-        phone: custPhone,
-        items: cart.map(i => ({
-          name: i.product.name,
-          code: i.product.barcode || String(i.product.id),
-          unit: i.product.unit_type || 'UNIDAD',
-          quantity: i.quantity,
-          price: i.product.price,
-        })),
-        subtotal,
-        discount: discountAmount,
-        total,
-        paymentMethod,
-        creditBalance: paymentMethod === 'CREDIT' ? calculatedCreditBalance : 0,
-      });
-
-      setMessage({
-        type: 'success',
-        text: response.offline
-          ? 'Venta guardada localmente. Se sincronizará al recuperar internet.'
-          : 'Venta procesada y stock actualizado exitosamente.',
-      });
-      if (!response.offline) fetchAllData();
-
-      setCart([]);
-      setSelectedCustomerId(null);
-      setPaymentMethod('CASH');
-      setMixedCashAmount('');
-      setCreditInitialPay('0');
-      setRedeemPoints(false);
-      setShowQrModal(false);
-    } catch (err: any) {
-      if (err.message !== 'Sesión expirada') {
-        setMessage({ type: 'error', text: err.message });
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const handleOpenQuotationWindow = () => {
     navigate('/quotations', {
       state:
@@ -351,9 +222,9 @@ export default function POS() {
     setMessage({ type: 'success', text: `Proforma #${q.id} cargada al terminal lista para facturar.` });
   };
 
-  // Cash Register handlers
   const handleOpenCash = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     try {
       await apiFetch('/api/cash/open', {
         method: 'POST',
@@ -368,6 +239,7 @@ export default function POS() {
 
   const handleCashMovement = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     if (!cashMoveAmount || parseFloat(cashMoveAmount) <= 0) return;
     try {
       await apiFetch('/api/cash/movement', {
@@ -388,7 +260,7 @@ export default function POS() {
 
   const handleCloseCash = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!cashSession) return;
+    if (!isAdmin || !cashSession) return;
     try {
       await apiFetch('/api/cash/close', {
         method: 'POST',
@@ -405,71 +277,6 @@ export default function POS() {
     } catch (err: any) {
       setMessage({ type: 'error', text: err.message });
     }
-  };
-
-  const handleQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const base64 = reader.result as string;
-      setQrCode(base64);
-      if (isAdmin) {
-        setIsUploadingQr(true);
-        try {
-          await apiFetch('/api/settings', {
-            method: 'POST',
-            body: JSON.stringify({ key: 'payment_qr', value: base64 }),
-          });
-        } catch (error) {
-          console.error('Error saving QR from POS:', error);
-        } finally {
-          setIsUploadingQr(false);
-        }
-      }
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const buildReceiptText = () => {
-    if (!lastReceipt) return '';
-    const company = settings.company_name || 'AgroPartes Tractores S.R.L.';
-    const lines = [
-      `*${company.toUpperCase()} - COMPROBANTE DE ${lastReceipt.type}*`,
-      `Nro: #${lastReceipt.type === 'VENTA' ? 'VEN' : 'PRO'}-${String(lastReceipt.id).padStart(5, '0')}`,
-      `Cliente: ${lastReceipt.customerName}`,
-      `Fecha: ${new Date().toLocaleString()}`,
-      `--------------------------------`,
-      ...lastReceipt.items.map(
-        i =>
-          `• [${i.code || '-'}] ${i.name}\n  ${i.quantity} ${i.unit || 'UNIDAD'} × ${formatPrice(i.price)} = ${formatPrice(i.quantity * i.price)}`
-      ),
-      `--------------------------------`,
-      lastReceipt.discount > 0
-        ? `Subtotal: ${formatPrice(lastReceipt.subtotal)}\nDescuento Fidelidad: -${formatPrice(lastReceipt.discount)}`
-        : '',
-      `*TOTAL: ${formatPrice(lastReceipt.total)}*`,
-      `Modalidad: ${lastReceipt.paymentMethod}`,
-      lastReceipt.creditBalance && lastReceipt.creditBalance > 0
-        ? `*Saldo Pendiente (Crédito): ${formatPrice(lastReceipt.creditBalance)}*`
-        : '',
-      `¡Gracias por su preferencia!`,
-    ].filter(Boolean);
-    return lines.join('\n');
-  };
-
-  const getWhatsAppUrl = () => {
-    const cleanPhone = whatsappPhone.replace(/\D/g, '');
-    const finalPhone = cleanPhone.length === 8 ? `591${cleanPhone}` : cleanPhone;
-    const text = encodeURIComponent(buildReceiptText());
-    return `https://wa.me/${finalPhone}?text=${text}`;
-  };
-
-  const copyReceiptToClipboard = () => {
-    navigator.clipboard.writeText(buildReceiptText());
-    setCopiedReceipt(true);
-    setTimeout(() => setCopiedReceipt(false), 2500);
   };
 
   return (
@@ -506,20 +313,27 @@ export default function POS() {
             Cotizaciones PDF ({quotations.filter(q => q.status === 'PENDING').length})
           </button>
 
-          <button
-            onClick={() => {
-              if (cashSession) setClosingInput(String(cashSession.expected_amount));
-              setShowCashModal(true);
-            }}
-            className={`px-4 py-2.5 rounded-lg font-black text-[10px] uppercase tracking-widest flex items-center gap-2 transition-all shadow-sm whitespace-nowrap ${
-              cashSession
-                ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                : 'bg-rose-600 hover:bg-rose-500 text-white'
-            }`}
-          >
-            <Wallet className="w-4 h-4" />
-            {cashSession ? 'Arqueo de Caja' : 'Abrir Caja Ahora'}
-          </button>
+          {(isAdmin || cashSession) ? (
+            <button
+              onClick={() => {
+                if (cashSession) setClosingInput(String(cashSession.expected_amount));
+                setShowCashModal(true);
+              }}
+              className={`px-4 py-2.5 rounded-lg font-black text-[10px] uppercase tracking-widest flex items-center gap-2 transition-all shadow-sm whitespace-nowrap ${
+                cashSession
+                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                  : 'bg-rose-600 hover:bg-rose-500 text-white'
+              }`}
+            >
+              <Wallet className="w-4 h-4" />
+              {cashSession ? (isAdmin ? 'Arqueo de Caja' : 'Estado de Caja') : 'Abrir Caja Ahora'}
+            </button>
+          ) : (
+            <span className="px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5" />
+              Solo lectura
+            </span>
+          )}
         </div>
       </div>
 
@@ -533,7 +347,7 @@ export default function POS() {
                 <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-brand/50 group-focus-within:text-brand w-4 h-4 transition-colors" />
                 <input
                   type="text"
-                  placeholder="Buscar por código interno, OEM (ej. EM9532, Perkins), repuesto o proveedor..."
+                  placeholder="Buscar por código interno, OEM, repuesto, aplicación o ubicación (ej. E7-F0-C1-B)..."
                   value={search}
                   onChange={e => setSearch(e.target.value)}
                   className="w-full pl-10 pr-4 py-2.5 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-lg outline-none focus:border-brand text-slate-900 dark:text-white font-semibold text-xs placeholder:text-slate-400"
@@ -572,10 +386,21 @@ export default function POS() {
 
           {/* Spare Parts Grid */}
           <div className="flex-1 overflow-y-auto pr-1 custom-scrollbar min-h-[400px] lg:min-h-0">
+            {filteredProducts.length > 120 && (
+              <div className="mb-3 px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+                <span>
+                  Mostrando 120 de {filteredProducts.length.toLocaleString()} repuestos coincidentes.
+                </span>
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider">
+                  Escribe código o ubicación para filtrar
+                </span>
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 pb-4">
-              {filteredProducts.map(product => {
+              {filteredProducts.slice(0, 120).map(product => {
                 const stockStatus = getStockStatus(product);
                 const brandStyle = getBrandAccent(product.brand);
+                const locCode = formatLocationCode(product);
 
                 return (
                   <button
@@ -612,13 +437,24 @@ export default function POS() {
                       <span>{product.supplier_name || product.batch_number || 'GENERAL'}</span>
                     </div>
 
-                    {/* OEM snippet */}
-                    <p
-                      className="text-[10px] font-mono text-slate-400 dark:text-slate-500 truncate w-full mb-3"
-                      title={product.oem_codes || ''}
-                    >
-                      OEM: {product.oem_codes || '-'}
-                    </p>
+                    {/* OEM snippet & Warehouse Location */}
+                    <div className="flex items-center justify-between gap-2 w-full mb-3">
+                      <p
+                        className="text-[10px] font-mono text-slate-400 dark:text-slate-500 truncate min-w-0 flex-1"
+                        title={product.oem_codes || ''}
+                      >
+                        OEM: {product.oem_codes || '-'}
+                      </p>
+                      {locCode && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-[9px] font-mono font-black text-slate-700 dark:text-slate-200 shrink-0"
+                          title={`Estante: ${product.location_shelf || '-'} | Fila: ${product.location_row || '-'} | Casillero: ${product.location_bin || '-'} | Lado: ${product.location_side || '-'}`}
+                        >
+                          <MapPin className="w-2.5 h-2.5 text-brand" />
+                          {locCode}
+                        </span>
+                      )}
+                    </div>
 
                     {/* Footer: Price & Stock & Add */}
                     <div className="mt-auto pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between w-full gap-2">
@@ -672,9 +508,8 @@ export default function POS() {
             {cart.length > 0 && (
               <button
                 onClick={() => setShowPosQuotationModal(true)}
-                disabled={loading}
                 className="px-3 py-2 bg-slate-200/80 dark:bg-slate-800 hover:bg-brand hover:text-white text-slate-700 dark:text-slate-300 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all flex items-center gap-1.5"
-                title="Abrir Cotización PDF con Tipo de Cambio en POS Mostrador"
+                title="Abrir Cotización PDF en USD en POS Mostrador"
               >
                 <FileText className="w-3.5 h-3.5" />
                 Cotizar PDF
@@ -683,7 +518,7 @@ export default function POS() {
           </div>
 
           <div className="flex-1 overflow-y-auto custom-scrollbar p-5 space-y-4">
-            {message && !showQrModal && (
+            {message && (
               <div
                 className={`p-3.5 rounded-lg border flex items-center gap-3 text-xs font-bold ${
                   message.type === 'success'
@@ -856,7 +691,7 @@ export default function POS() {
               )}
               <div className="pt-2 flex justify-between items-end border-t border-slate-200/70 dark:border-slate-800">
                 <span className="text-[10px] font-black text-slate-900 dark:text-white uppercase tracking-[0.2em]">
-                  Total a Cobrar
+                  Total Cotización (USD)
                 </span>
                 <span className="text-3xl font-display font-black text-brand tabular-nums tracking-tight leading-none">
                   {formatPrice(total)}
@@ -864,140 +699,25 @@ export default function POS() {
               </div>
             </div>
 
-            {/* 4 Payment Modalities */}
-            <div className="grid grid-cols-4 gap-2">
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('CASH')}
-                className={`py-2.5 px-2 rounded-lg border-b-2 transition-all flex flex-col items-center gap-1 ${
-                  paymentMethod === 'CASH'
-                    ? 'bg-brand border-brand-muted text-white shadow-md'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
-                }`}
-              >
+            <div className="flex items-center justify-between px-3 py-2 bg-white dark:bg-slate-800/80 rounded-lg border border-slate-200 dark:border-slate-700">
+              <span className="flex items-center gap-2 text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
                 <CheckCircle2 className="w-4 h-4" />
-                <span className="text-[9px] font-black uppercase tracking-wider">Efectivo</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPaymentMethod('QR');
-                  setShowQrModal(true);
-                }}
-                className={`py-2.5 px-2 rounded-lg border-b-2 transition-all flex flex-col items-center gap-1 ${
-                  paymentMethod === 'QR'
-                    ? 'bg-brand border-brand-muted text-white shadow-md'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
-                }`}
-              >
-                <QrCode className="w-4 h-4" />
-                <span className="text-[9px] font-black uppercase tracking-wider">Pago QR</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPaymentMethod('MIXED');
-                  setMixedCashAmount((total / 2).toFixed(2));
-                }}
-                className={`py-2.5 px-2 rounded-lg border-b-2 transition-all flex flex-col items-center gap-1 ${
-                  paymentMethod === 'MIXED'
-                    ? 'bg-brand border-brand-muted text-white shadow-md'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
-                }`}
-              >
-                <Split className="w-4 h-4" />
-                <span className="text-[9px] font-black uppercase tracking-wider">Mixto</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMethod('CREDIT')}
-                className={`py-2.5 px-2 rounded-lg border-b-2 transition-all flex flex-col items-center gap-1 ${
-                  paymentMethod === 'CREDIT'
-                    ? 'bg-amber-600 border-amber-700 text-white shadow-md'
-                    : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-500'
-                }`}
-              >
-                <Clock className="w-4 h-4" />
-                <span className="text-[9px] font-black uppercase tracking-wider">Crédito</span>
-              </button>
+                Modalidad: Efectivo (USD)
+              </span>
+              <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+                Solo Proforma PDF
+              </span>
             </div>
 
-            {paymentMethod === 'MIXED' && total > 0 && (
-              <div className="p-3 bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 space-y-2">
-                <div className="flex items-center justify-between gap-3">
-                  <label className="text-[9px] font-black uppercase text-slate-500">Efectivo Recibido:</label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0"
-                    max={total}
-                    value={mixedCashAmount}
-                    onChange={e => setMixedCashAmount(e.target.value)}
-                    className="w-28 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-right font-mono font-bold text-xs text-slate-900 dark:text-white"
-                  />
-                </div>
-                <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100 dark:border-slate-700">
-                  <span className="text-[9px] font-black uppercase text-slate-400">Saldo por QR / Transf.:</span>
-                  <span className="font-mono font-black text-brand">{formatPrice(calculatedMixedQr)}</span>
-                </div>
-              </div>
-            )}
-
-            {paymentMethod === 'CREDIT' && (
-              <div className="p-3 bg-amber-50/70 dark:bg-amber-950/20 rounded-lg border border-amber-500/30 space-y-2">
-                {!selectedCustomerId ? (
-                  <p className="text-[10px] font-black text-rose-600 uppercase">
-                    Seleccione un cliente arriba para habilitar Crédito.
-                  </p>
-                ) : (
-                  <>
-                    <div className="flex items-center justify-between gap-3">
-                      <label className="text-[9px] font-black uppercase text-amber-800 dark:text-amber-300">
-                        Adelanto / Pago Inicial:
-                      </label>
-                      <input
-                        type="number"
-                        step="1"
-                        min="0"
-                        max={total}
-                        value={creditInitialPay}
-                        onChange={e => setCreditInitialPay(e.target.value)}
-                        className="w-28 px-2.5 py-1.5 bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 rounded text-right font-mono font-bold text-xs text-slate-900 dark:text-white"
-                      />
-                    </div>
-                    <div className="flex items-center justify-between text-xs pt-1 border-t border-amber-200/50 dark:border-amber-800/40">
-                      <span className="text-[9px] font-black uppercase text-amber-700 dark:text-amber-400">
-                        Saldo por Cobrar:
-                      </span>
-                      <span className="font-mono font-black text-rose-600 dark:text-rose-400">
-                        {formatPrice(calculatedCreditBalance)}
-                      </span>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-
-            <div className="space-y-2">
-              <button
-                onClick={handleCheckout}
-                disabled={cart.length === 0 || loading}
-                className="w-full py-3.5 bg-brand hover:bg-brand/90 text-white rounded-lg font-black uppercase tracking-[0.2em] text-xs shadow-lg shadow-brand/20 transition-all border-b-4 border-brand-muted flex items-center justify-center gap-3 disabled:opacity-50"
-              >
-                {loading ? <RefreshCw className="w-5 h-5 animate-spin" /> : <ShoppingBag className="w-5 h-5" />}
-                {loading ? 'Procesando...' : 'Confirmar Venta y Facturar'}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowPosQuotationModal(true)}
-                disabled={cart.length === 0 || loading}
-                className="w-full py-2.5 bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 dark:hover:bg-slate-700 text-white rounded-lg font-black uppercase tracking-[0.14em] text-[10px] border border-slate-700 flex items-center justify-center gap-2 transition-all disabled:opacity-45"
-              >
-                <FileText className="w-4 h-4 text-amber-400" />
-                Cotizar en PDF (Tipo de Cambio &amp; WhatsApp)
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setShowPosQuotationModal(true)}
+              disabled={cart.length === 0}
+              className="w-full py-3.5 bg-brand hover:bg-brand/90 text-white rounded-lg font-black uppercase tracking-[0.14em] text-xs shadow-lg shadow-brand/20 transition-all border-b-4 border-brand-muted flex items-center justify-center gap-2.5 disabled:opacity-45"
+            >
+              <FileText className="w-4 h-4 text-amber-200" />
+              Cotizar en PDF (USD · Editar Precios &amp; WhatsApp)
+            </button>
           </div>
         </div>
       </div>
@@ -1023,27 +743,39 @@ export default function POS() {
 
             <div className="p-6 overflow-y-auto space-y-6 custom-scrollbar">
               {!cashSession ? (
-                <form onSubmit={handleOpenCash} className="space-y-4">
-                  <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded border border-slate-200 dark:border-slate-700">
-                    <label className="block text-xs font-black uppercase text-slate-500 mb-2">
-                      Monto Inicial en Efectivo (Sencillo / Base)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      required
-                      value={openingInput}
-                      onChange={e => setOpeningInput(e.target.value)}
-                      className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded font-mono text-lg font-black text-slate-900 dark:text-white"
-                    />
+                isAdmin ? (
+                  <form onSubmit={handleOpenCash} className="space-y-4">
+                    <div className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded border border-slate-200 dark:border-slate-700">
+                      <label className="block text-xs font-black uppercase text-slate-500 mb-2">
+                        Monto Inicial en Efectivo (Sencillo / Base)
+                      </label>
+                      <input
+                        type="number"
+                        step="0.5"
+                        required
+                        value={openingInput}
+                        onChange={e => setOpeningInput(e.target.value)}
+                        className="w-full px-4 py-3 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded font-mono text-lg font-black text-slate-900 dark:text-white"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase tracking-widest text-xs rounded shadow-lg"
+                    >
+                      Confirmar Apertura de Caja
+                    </button>
+                  </form>
+                ) : (
+                  <div className="p-6 text-center space-y-2 bg-slate-50 dark:bg-slate-800/50 rounded-lg border border-slate-200 dark:border-slate-700">
+                    <Lock className="w-8 h-8 text-slate-400 mx-auto" />
+                    <p className="text-xs font-black uppercase text-slate-700 dark:text-slate-200">
+                      Solo Administradores Pueden Abrir Caja
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      El rol Vendedor es de solo lectura y cotizaciones en PDF.
+                    </p>
                   </div>
-                  <button
-                    type="submit"
-                    className="w-full py-4 bg-emerald-600 hover:bg-emerald-500 text-white font-black uppercase tracking-widest text-xs rounded shadow-lg"
-                  >
-                    Confirmar Apertura de Caja
-                  </button>
-                </form>
+                )
               ) : (
                 <>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -1083,47 +815,75 @@ export default function POS() {
                     </div>
                   </div>
 
-                  <form
-                    onSubmit={handleCashMovement}
-                    className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded border border-slate-200 dark:border-slate-700 space-y-3"
-                  >
-                    <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
-                      Registrar Entrada o Salida de Efectivo
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-                      <select
-                        value={cashMoveType}
-                        onChange={e => setCashMoveType(e.target.value as 'INCOME' | 'EXPENSE')}
-                        className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs font-bold text-slate-900 dark:text-white"
-                      >
-                        <option value="EXPENSE">Salida / Gasto (-)</option>
-                        <option value="INCOME">Ingreso Extra (+)</option>
-                      </select>
-                      <input
-                        type="number"
-                        step="0.5"
-                        placeholder="Monto"
-                        value={cashMoveAmount}
-                        onChange={e => setCashMoveAmount(e.target.value)}
-                        className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs font-mono font-bold text-slate-900 dark:text-white"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Motivo (ej. Encomienda, Flete, Cambio)"
-                        value={cashMoveReason}
-                        onChange={e => setCashMoveReason(e.target.value)}
-                        className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-white"
-                      />
-                      <button
-                        type="submit"
-                        className="px-4 py-2 bg-brand text-white rounded text-[10px] font-black uppercase tracking-wider hover:opacity-90"
-                      >
-                        Registrar
-                      </button>
-                    </div>
+                  {isAdmin && (
+                    <form
+                      onSubmit={handleCashMovement}
+                      className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded border border-slate-200 dark:border-slate-700 space-y-3"
+                    >
+                      <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                        Registrar Entrada o Salida de Efectivo
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        <select
+                          value={cashMoveType}
+                          onChange={e => setCashMoveType(e.target.value as 'INCOME' | 'EXPENSE')}
+                          className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs font-bold text-slate-900 dark:text-white"
+                        >
+                          <option value="EXPENSE">Salida / Gasto (-)</option>
+                          <option value="INCOME">Ingreso Extra (+)</option>
+                        </select>
+                        <input
+                          type="number"
+                          step="0.5"
+                          placeholder="Monto"
+                          value={cashMoveAmount}
+                          onChange={e => setCashMoveAmount(e.target.value)}
+                          className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs font-mono font-bold text-slate-900 dark:text-white"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Motivo (ej. Encomienda, Flete, Cambio)"
+                          value={cashMoveReason}
+                          onChange={e => setCashMoveReason(e.target.value)}
+                          className="px-3 py-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs text-slate-900 dark:text-white"
+                        />
+                        <button
+                          type="submit"
+                          className="px-4 py-2 bg-brand text-white rounded text-[10px] font-black uppercase tracking-wider hover:opacity-90"
+                        >
+                          Registrar
+                        </button>
+                      </div>
 
-                    {cashSession.movements && cashSession.movements.length > 0 && (
-                      <div className="max-h-28 overflow-y-auto space-y-1 pt-2 border-t border-slate-200 dark:border-slate-700">
+                      {cashSession.movements && cashSession.movements.length > 0 && (
+                        <div className="max-h-28 overflow-y-auto space-y-1 pt-2 border-t border-slate-200 dark:border-slate-700">
+                          {cashSession.movements.map(m => (
+                            <div key={m.id} className="flex items-center justify-between text-xs py-1">
+                              <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                                {m.type === 'INCOME' ? (
+                                  <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-500" />
+                                ) : (
+                                  <ArrowUpRight className="w-3.5 h-3.5 text-rose-500" />
+                                )}
+                                {m.reason}
+                              </span>
+                              <span className={`font-mono font-bold ${m.type === 'INCOME' ? 'text-emerald-600' : 'text-rose-500'}`}>
+                                {m.type === 'INCOME' ? '+' : '-'}
+                                {formatPrice(m.amount)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </form>
+                  )}
+
+                  {!isAdmin && cashSession.movements && cashSession.movements.length > 0 && (
+                    <div className="p-4 bg-slate-50 dark:bg-slate-800/40 rounded border border-slate-200 dark:border-slate-700 space-y-2">
+                      <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+                        Movimientos de Caja (Solo Lectura)
+                      </p>
+                      <div className="max-h-28 overflow-y-auto space-y-1">
                         {cashSession.movements.map(m => (
                           <div key={m.id} className="flex items-center justify-between text-xs py-1">
                             <span className="flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
@@ -1141,59 +901,61 @@ export default function POS() {
                           </div>
                         ))}
                       </div>
-                    )}
-                  </form>
-
-                  <form
-                    onSubmit={handleCloseCash}
-                    className="p-4 bg-rose-50/40 dark:bg-rose-950/10 rounded border border-rose-500/20 space-y-3"
-                  >
-                    <p className="text-[10px] font-black uppercase tracking-widest text-rose-600 dark:text-rose-400">
-                      Cierre de Turno y Cuadre Físico
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-                      <div>
-                        <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
-                          Efectivo Físico Contado
-                        </label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          required
-                          value={closingInput}
-                          onChange={e => setClosingInput(e.target.value)}
-                          className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded font-mono font-black text-base text-slate-900 dark:text-white"
-                        />
-                      </div>
-                      <div className="text-right">
-                        <p className="text-[10px] font-bold uppercase text-slate-400">Diferencia de Arqueo</p>
-                        {(() => {
-                          const diff = (parseFloat(closingInput) || 0) - cashSession.expected_amount;
-                          return (
-                            <p
-                              className={`text-lg font-mono font-black ${
-                                Math.abs(diff) < 0.05
-                                  ? 'text-emerald-600'
-                                  : diff > 0
-                                    ? 'text-blue-600'
-                                    : 'text-rose-600'
-                              }`}
-                            >
-                              {Math.abs(diff) < 0.05
-                                ? 'CUADRE EXACTO (0.00)'
-                                : `${diff > 0 ? 'SOBRANTE +' : 'FALTANTE '}${formatPrice(diff)}`}
-                            </p>
-                          );
-                        })()}
-                      </div>
                     </div>
-                    <button
-                      type="submit"
-                      className="w-full py-3 bg-rose-600 hover:bg-rose-500 text-white rounded font-black uppercase tracking-widest text-xs shadow-md"
+                  )}
+
+                  {isAdmin && (
+                    <form
+                      onSubmit={handleCloseCash}
+                      className="p-4 bg-rose-50/40 dark:bg-rose-950/10 rounded border border-rose-500/20 space-y-3"
                     >
-                      Cerrar Turno de Caja y Guardar Arqueo
-                    </button>
-                  </form>
+                      <p className="text-[10px] font-black uppercase tracking-widest text-rose-600 dark:text-rose-400">
+                        Cierre de Turno y Cuadre Físico
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                        <div>
+                          <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">
+                            Efectivo Físico Contado
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            required
+                            value={closingInput}
+                            onChange={e => setClosingInput(e.target.value)}
+                            className="w-full px-3 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded font-mono font-black text-base text-slate-900 dark:text-white"
+                          />
+                        </div>
+                        <div className="text-right">
+                          <p className="text-[10px] font-bold uppercase text-slate-400">Diferencia de Arqueo</p>
+                          {(() => {
+                            const diff = (parseFloat(closingInput) || 0) - cashSession.expected_amount;
+                            return (
+                              <p
+                                className={`text-lg font-mono font-black ${
+                                  Math.abs(diff) < 0.05
+                                    ? 'text-emerald-600'
+                                    : diff > 0
+                                      ? 'text-blue-600'
+                                      : 'text-rose-600'
+                                }`}
+                              >
+                                {Math.abs(diff) < 0.05
+                                  ? 'CUADRE EXACTO (0.00)'
+                                  : `${diff > 0 ? 'SOBRANTE +' : 'FALTANTE '}${formatPrice(diff)}`}
+                              </p>
+                            );
+                          })()}
+                        </div>
+                      </div>
+                      <button
+                        type="submit"
+                        className="w-full py-3 bg-rose-600 hover:bg-rose-500 text-white rounded font-black uppercase tracking-widest text-xs shadow-md"
+                      >
+                        Cerrar Turno de Caja y Guardar Arqueo
+                      </button>
+                    </form>
+                  )}
                 </>
               )}
             </div>
@@ -1276,141 +1038,6 @@ export default function POS() {
         </div>
       )}
 
-      {/* Modal 3: Post-Sale Receipt & WhatsApp Sender */}
-      {lastReceipt && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-md z-[110] flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-md overflow-hidden border border-slate-200 dark:border-slate-800">
-            <div className="p-5 bg-emerald-600 text-white flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <CheckCircle2 className="w-5 h-5" />
-                <div>
-                  <h3 className="font-display font-black uppercase text-sm">
-                    {lastReceipt.type === 'VENTA' ? 'Comprobante de Venta' : 'Proforma Generada'}
-                  </h3>
-                  <p className="text-[10px] text-emerald-100 font-mono">#{lastReceipt.id.toString().padStart(5, '0')}</p>
-                </div>
-              </div>
-              <button onClick={() => setLastReceipt(null)} className="p-1 hover:bg-white/10 rounded-full">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-6 space-y-4">
-              <pre className="p-4 bg-slate-50 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700 text-xs font-mono whitespace-pre-wrap text-slate-700 dark:text-slate-200 max-h-60 overflow-y-auto">
-                {buildReceiptText()}
-              </pre>
-
-              <div className="space-y-2">
-                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-400">
-                  Enviar Comprobante por WhatsApp
-                </label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="Nro Celular (ej. 78945612)"
-                    value={whatsappPhone}
-                    onChange={e => setWhatsappPhone(e.target.value)}
-                    className="flex-1 px-3 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-xs font-mono font-bold text-slate-900 dark:text-white"
-                  />
-                  <a
-                    href={getWhatsAppUrl()}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded font-black text-[10px] uppercase tracking-wider flex items-center gap-2"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    WhatsApp
-                  </a>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3 pt-2">
-                <button
-                  onClick={copyReceiptToClipboard}
-                  className="py-2.5 px-4 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded font-black text-[10px] uppercase tracking-wider flex items-center justify-center gap-2"
-                >
-                  {copiedReceipt ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
-                  {copiedReceipt ? 'Copiado' : 'Copiar Texto'}
-                </button>
-                <button
-                  onClick={() => window.print()}
-                  className="py-2.5 px-4 bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded font-black text-[10px] uppercase tracking-wider flex items-center justify-center gap-2"
-                >
-                  <Printer className="w-4 h-4" />
-                  Imprimir Ticket
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* QR Modal */}
-      {showQrModal && (
-        <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-xl z-[100] flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-xl shadow-2xl w-full max-w-sm overflow-hidden border border-brand/20">
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between border-b border-brand/20">
-              <div className="flex items-center gap-2">
-                <QrCode className="w-4 h-4 text-brand" />
-                <h3 className="font-display font-black uppercase tracking-widest text-xs">Pasarela de Pago QR</h3>
-              </div>
-              <button
-                onClick={() => {
-                  setShowQrModal(false);
-                  if (cart.length > 0) setPaymentMethod('CASH');
-                }}
-                className="p-1 hover:bg-brand/20 rounded-full transition-colors"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-8 flex flex-col items-center gap-8">
-              {qrCode ? (
-                <>
-                  <div className="bg-white p-6 rounded-lg shadow-inner border border-slate-100 relative group">
-                    <img src={qrCode} alt="Terminal QR" className="w-48 h-48 sm:w-56 sm:h-56 object-contain" />
-                  </div>
-
-                  <div className="text-center space-y-2">
-                    <div className="flex flex-col items-center gap-1">
-                      <span className="text-[9px] font-black text-slate-400 uppercase tracking-[0.3em]">Total a Recibir</span>
-                      <span className="text-4xl font-display font-black text-brand tracking-tighter tabular-nums leading-none">
-                        {formatPrice(total)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <button
-                    onClick={e => {
-                      e.preventDefault();
-                      handleCheckout();
-                    }}
-                    disabled={loading}
-                    className="w-full py-4 bg-brand hover:bg-brand/90 text-white rounded-lg font-black uppercase tracking-[0.2em] text-[10px] shadow-xl shadow-brand/20 transition-all active:scale-95 border-b-4 border-brand-muted flex items-center justify-center gap-3"
-                  >
-                    {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-                    {loading ? 'Procesando...' : 'Confirmar Transferencia'}
-                  </button>
-                </>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-12 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-lg bg-slate-50 dark:bg-slate-900/50 w-full">
-                  <QrCode className="w-12 h-12 text-brand/20 mb-4" />
-                  <p className="text-[9px] font-black text-slate-400 uppercase tracking-[0.3em] mb-8 text-center max-w-[150px]">
-                    QR No Configurado
-                  </p>
-                  <label className="cursor-pointer px-6 py-3 bg-brand text-white rounded font-black text-[10px] uppercase tracking-widest hover:bg-brand/90 transition-all flex items-center gap-2 border-b-4 border-brand-muted shadow-lg shadow-brand/10">
-                    <Upload className="w-4 h-4" />
-                    Cargar Imagen QR
-                    <input type="file" className="hidden" accept="image/*" onChange={handleQrUpload} />
-                  </label>
-                  {isUploadingQr && <p className="text-[9px] text-brand mt-2 uppercase font-bold">Guardando QR...</p>}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Full POS Mostrador Quotation Modal (Paso 1 Tipo de Cambio -> Paso 2 PDF & WhatsApp PDF) */}
       <PosQuotationModal

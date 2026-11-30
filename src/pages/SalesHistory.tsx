@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useApi } from '../hooks/useApi';
 import { useSettings } from '../context/SettingsContext';
-import { Sale } from '../types';
+import { Sale, isAdminRole } from '../types';
 import { 
   History, 
   User, 
@@ -46,7 +46,7 @@ export default function SalesHistory() {
   const { apiFetch } = useApi();
   const { formatPrice, settings } = useSettings();
 
-  const isAdmin = user?.role === 'Admin';
+  const isAdmin = isAdminRole(user?.role);
 
   useEffect(() => {
     fetchSales();
@@ -284,7 +284,7 @@ export default function SalesHistory() {
               ) : (
                 filteredSales.map((sale) => {
                   const isCancelled = sale.status === 'CANCELLED';
-                  const canCancel = !isCancelled && (isAdmin || sale.user_id === user?.id);
+                  const canCancel = !isCancelled && isAdmin;
 
                   return (
                     <tr 
@@ -588,7 +588,7 @@ export default function SalesHistory() {
 
               {/* Total & Action Footer */}
               <div className="flex items-center justify-between pt-4 border-t border-slate-100 dark:border-slate-800">
-                {selectedSale.status !== 'CANCELLED' && (isAdmin || selectedSale.user_id === user?.id) && (
+                {selectedSale.status !== 'CANCELLED' && isAdmin && (
                   <button 
                     onClick={() => openCancelModal(selectedSale)}
                     className="px-4 py-2.5 bg-rose-50 dark:bg-rose-900/20 text-rose-600 dark:text-rose-400 font-black rounded-xl hover:bg-rose-100 transition-all border border-rose-200 dark:border-rose-900/30 text-xs uppercase flex items-center gap-2"

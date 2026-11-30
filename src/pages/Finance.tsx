@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
-import { Expense, FinanceSummary, CashSession } from '../types';
+import { Expense, FinanceSummary, CashSession, isAdminRole } from '../types';
 import {
   TrendingUp,
   DollarSign,
@@ -51,7 +51,7 @@ export default function Finance() {
     payment_method: 'CASH'
   });
 
-  const isAdmin = user?.role === 'Admin';
+  const isAdmin = isAdminRole(user?.role);
   const taxRate = parseFloat(settings.tax_percentage || '13') / 100;
 
   const fetchFinanceData = async () => {
@@ -416,7 +416,8 @@ export default function Finance() {
 
       {/* TAB 2: Operating Expenses Management */}
       {activeTab === 'expenses' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className={`grid grid-cols-1 ${isAdmin ? 'lg:grid-cols-3' : ''} gap-6`}>
+          {isAdmin && (
           <form onSubmit={handleAddExpense} className="tech-card p-6 space-y-4 h-fit">
             <h3 className="font-display font-black uppercase italic text-sm text-slate-900 dark:text-white border-b border-slate-100 dark:border-slate-800 pb-3">
               Registrar Gasto Operativo
@@ -478,8 +479,9 @@ export default function Finance() {
               Guardar Gasto
             </button>
           </form>
+          )}
 
-          <div className="lg:col-span-2 tech-card overflow-hidden">
+          <div className={`${isAdmin ? 'lg:col-span-2' : ''} tech-card overflow-hidden`}>
             <div className="overflow-x-auto">
               <table className="w-full text-left">
                 <thead>

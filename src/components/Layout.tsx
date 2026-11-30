@@ -30,6 +30,7 @@ import AIChat from './AIChat';
 import SalesFloatingWidget from './SalesFloatingWidget';
 import { useTheme } from '../context/ThemeContext';
 import { downloadLaravelZip } from '../lib/downloadLaravel';
+import { getRoleLabel } from '../types';
 
 export default function Layout() {
   const { user, logout } = useAuth();
@@ -44,27 +45,27 @@ export default function Layout() {
   const activeTab = location.pathname === '/' ? 'dashboard' : location.pathname.substring(1);
 
   const menuItems = [
-    { id: 'dashboard', label: 'Tablero Principal', icon: LayoutDashboard, roles: ['Admin', 'Vendedor'] },
-    { id: 'pos', label: 'POS Mostrador', icon: ShoppingCart, roles: ['Admin', 'Vendedor'] },
-    { id: 'quotations', label: 'Cotizaciones PDF', icon: FileText, roles: ['Admin', 'Vendedor'] },
-    { id: 'purchases', label: 'Compras Proveedores', icon: Truck, roles: ['Admin', 'Vendedor'] },
+    { id: 'dashboard', label: 'Tablero Principal', icon: LayoutDashboard, roles: ['Admin', 'Admin2', 'Vendedor'] },
+    { id: 'pos', label: 'POS Mostrador', icon: ShoppingCart, roles: ['Admin', 'Admin2', 'Vendedor'] },
+    { id: 'quotations', label: 'Cotizaciones PDF', icon: FileText, roles: ['Admin', 'Admin2', 'Vendedor'] },
+    { id: 'purchases', label: 'Compras Proveedores', icon: Truck, roles: ['Admin', 'Admin2', 'Vendedor'] },
     { 
       id: 'inventario-group', 
       label: 'Almacén y Stock', 
       icon: Database, 
-      roles: ['Admin', 'Vendedor'],
+      roles: ['Admin', 'Admin2', 'Vendedor'],
       isGroup: true,
       subItems: [
         { id: 'products', label: 'Catálogo Repuestos', icon: Package },
         { id: 'inventory', label: 'Kardex y Traspasos', icon: History },
       ]
     },
-    { id: 'sales', label: 'Historial Ventas', icon: ShoppingBag, roles: ['Admin', 'Vendedor'] },
-    { id: 'finance', label: 'Finanzas y Reportes', icon: TrendingUp, roles: ['Admin', 'Vendedor'] },
-    { id: 'customers', label: 'Clientes y Talleres', icon: UsersIcon, roles: ['Admin', 'Vendedor'] },
-    { id: 'users', label: 'Equipo / Staff', icon: Shield, roles: ['Admin'] },
-    { id: 'audit', label: 'Seguridad / Aud.', icon: Activity, roles: ['Admin'] },
-    { id: 'settings', label: 'Panel Control', icon: Settings, roles: ['Admin'] },
+    { id: 'sales', label: 'Historial Ventas', icon: ShoppingBag, roles: ['Admin', 'Admin2', 'Vendedor'] },
+    { id: 'finance', label: 'Finanzas y Reportes', icon: TrendingUp, roles: ['Admin', 'Admin2', 'Vendedor'] },
+    { id: 'customers', label: 'Clientes y Talleres', icon: UsersIcon, roles: ['Admin', 'Admin2', 'Vendedor'] },
+    { id: 'users', label: 'Equipo / Staff', icon: Shield, roles: ['Admin', 'Admin2'] },
+    { id: 'audit', label: 'Seguridad / Aud.', icon: Activity, roles: ['Admin', 'Admin2'] },
+    { id: 'settings', label: 'Panel Control', icon: Settings, roles: ['Admin', 'Admin2'] },
   ];
 
   const filteredMenu = menuItems.filter(item => item.roles.includes(user?.role || ''));
@@ -191,7 +192,7 @@ export default function Layout() {
             </div>
             <div className="min-w-0">
               <p className="font-bold text-slate-900 dark:text-white text-[11px] uppercase tracking-tight truncate">{user?.full_name}</p>
-              <p className="text-[9px] text-slate-400 font-bold uppercase tracking-widest">{user?.role}</p>
+              <p className="text-[9px] text-slate-400 font-bold uppercase tracking-widest truncate">{getRoleLabel(user?.role)}</p>
             </div>
           </div>
           <button

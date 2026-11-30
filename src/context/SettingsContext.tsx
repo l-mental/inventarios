@@ -40,38 +40,41 @@ interface SettingsContextType {
   updateSetting: (key: string, value: string) => void;
 }
 
+const USD_CURRENCY: Currency =
+  LATAM_CURRENCIES.find(c => c.code === 'USD') || { code: 'USD', symbol: '$', name: 'Dólar Estadounidense' };
+
 const DEFAULT_SYSTEM_SETTINGS: Record<string, string> = {
   company_name: 'AgroPartes Tractores S.R.L.',
   company_nit: '1028495021',
-  currency: 'Bs',
+  currency: 'USD',
   phone: '77889900',
   address: 'Av. Agrícola Km 4, Zona Talleres Maquinaria Pesada',
   tax_percentage: '13',
-  exchange_rate: '6.96',
-  company_website: 'www.agropartestractores.com',
+  company_website: 'www.montanotractor.com',
 };
 
 const SettingsContext = createContext<SettingsContextType | undefined>(undefined);
 
 export function SettingsProvider({ children }: { children: ReactNode }) {
-  const [currency, setCurrencyState] = useState<Currency>(LATAM_CURRENCIES.find(c => c.code === 'BOB') || LATAM_CURRENCIES[0]);
+  const [currency, setCurrencyState] = useState<Currency>(USD_CURRENCY);
   const [settings, setSettingsState] = useState<Record<string, string>>(DEFAULT_SYSTEM_SETTINGS);
 
   useEffect(() => {
-    const savedCurrency = localStorage.getItem('app_currency');
-    if (savedCurrency) {
-      try {
-        const parsed = JSON.parse(savedCurrency);
-        setCurrencyState(parsed);
-      } catch (e) {
-        console.error('Failed to parse saved currency', e);
-      }
-    }
+    // Ensure system always uses USD ($) and never Bolivianos (Bs)
+    setCurrencyState(USD_CURRENCY);
+    localStorage.setItem('app_currency', JSON.stringify(USD_CURRENCY));
 
     const savedSettings = localStorage.getItem('app_system_settings');
     if (savedSettings) {
       try {
-        setSettingsState({ ...DEFAULT_SYSTEM_SETTINGS, ...JSON.parse(savedSettings) });
+        const parsed = JSON.parse(savedSettings);
+        const migrated = {
+          ...DEFAULT_SYSTEM_SETTINGS,
+          ...parsed,
+          currency: 'USD',
+        };
+        setSettingsState(migrated);
+        localStorage.setItem('app_system_settings', JSON.stringify(migrated));
       } catch (e) {
         console.error('Failed to parse saved system settings', e);
       }
@@ -79,8 +82,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const setCurrency = (newCurrency: Currency) => {
-    setCurrencyState(newCurrency);
-    localStorage.setItem('app_currency', JSON.stringify(newCurrency));
+    const target = newCurrency.code === 'BOB' ? USD_CURRENCY : newCurrency;
+    setCurrencyState(target);
+    localStorage.setItem('app_currency', JSON.stringify(target));
   };
 
   const updateSetting = (key: string, value: string) => {
@@ -93,7 +97,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
 
   const formatPrice = (price: number) => {
     const num = Number(price || 0);
-    return `${currency.symbol}${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    return `$${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
   return (

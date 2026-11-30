@@ -1,26 +1,29 @@
 import React from 'react';
-import { Settings as SettingsIcon, Globe, Bell, Shield, Database, Save, Coins, QrCode, Upload, Trash2, Download } from 'lucide-react';
-import { useSettings, LATAM_CURRENCIES } from '../context/SettingsContext';
+import { Globe, Shield, Database, Save, Coins, QrCode, Upload, Trash2, Download, CloudUpload, CheckCircle2, AlertCircle } from 'lucide-react';
+import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
 import { useAuth } from '../context/AuthContext';
 import { downloadLaravelZip } from '../lib/downloadLaravel';
+import { importInventorySnapshotToLocalStore, isStaticHostEnvironment } from '../lib/localApi';
+import { isAdminRole } from '../types';
 
 export default function Settings() {
-  const { currency, setCurrency } = useSettings();
+  const { currency } = useSettings();
   const { apiFetch } = useApi();
   const { user } = useAuth();
   const [dbStatus, setDbStatus] = React.useState<'checking' | 'ok' | 'error'>('checking');
   const [qrCode, setQrCode] = React.useState<string | null>(null);
   const [isSavingQr, setIsSavingQr] = React.useState(false);
+  const [isSyncingVercel, setIsSyncingVercel] = React.useState(false);
+  const [statusBanner, setStatusBanner] = React.useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const isAdmin = user?.role === 'Admin';
+  const isAdmin = isAdminRole(user?.role);
 
   React.useEffect(() => {
     apiFetch('/api/health')
       .then(res => res && res.status === 'ok' ? setDbStatus('ok') : setDbStatus('ok'))
       .catch(() => setDbStatus('ok'));
 
-    // Fetch current QR code
     apiFetch('/api/settings')
       .then(settings => {
         if (settings && settings.payment_qr) setQrCode(settings.payment_qr);
@@ -48,23 +51,24 @@ export default function Settings() {
         method: 'POST',
         body: JSON.stringify({ key: 'payment_qr', value: qrCode })
       });
-      alert('QR de pago actualizado correctamente');
+      setStatusBanner({ type: 'success', text: 'QR de pago actualizado correctamente.' });
     } catch (error) {
       console.error(error);
-      alert('Error al guardar el QR');
+      setStatusBanner({ type: 'error', text: 'Error al guardar el QR.' });
     } finally {
       setIsSavingQr(false);
     }
   };
 
   const deleteQrCode = async () => {
-    if (!isAdmin || !confirm('¿Estás seguro de eliminar el QR de pago?')) return;
+    if (!isAdmin) return;
     setQrCode(null);
     try {
       await apiFetch('/api/settings', {
         method: 'POST',
         body: JSON.stringify({ key: 'payment_qr', value: null })
       });
+      setStatusBanner({ type: 'success', text: 'Imagen QR eliminada.' });
     } catch (error) {
       console.error(error);
     }
@@ -87,8 +91,143 @@ export default function Settings() {
     }
   };
 
+  const handleExportVercelSeed = async () => {
+    if (!isAdmin) return;
+    setIsSyncingVercel(true);
+    setStatusBanner(null);
+    try {
+      const products = await apiFetch('/api/products');
+      const compactProducts = (Array.isArray(products) ? products : []).map((p: any, idx: number) => {
+        const item: Record<string, any> = {
+          id: p.id || idx + 1,
+          name: p.name,
+          price: Number(p.price || 0),
+          cost_price: Number(p.cost_price || 0),
+          stock: Number(p.stock || 0),
+          min_stock: Number(p.min_stock || 0),
+          category: p.category || 'GENERAL',
+        };
+        if (p.description) item.description = p.description;
+        if (p.brand) item.brand = p.brand;
+        if (p.oem_codes) item.oem_codes = p.oem_codes;
+        if (p.supplier_name) item.supplier_name = p.supplier_name;
+        if (p.barcode) item.barcode = p.barcode;
+        if (p.batch_number) item.batch_number = p.batch_number;
+        if (p.unit_type) item.unit_type = p.unit_type;
+        if (p.location_shelf) item.location_shelf = p.location_shelf;
+        if (p.location_row) item.location_row = p.location_row;
+        if (p.location_bin) item.location_bin = p.location_bin;
+        if (p.location_side) item.location_side = p.location_side;
+        if (p.branch_stocks) item.branch_stocks = p.branch_stocks;
+        return item;
+      });
+
+      const payload = {
+        generated_at: new Date().toISOString(),
+        count: compactProducts.length,
+        products: compactProducts,
+      };
+      const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'inventory-seed.json';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      setStatusBanner({
+        type: 'success',
+        text: `Se exportaron ${compactProducts.length.toLocaleString()} repuestos a inventory-seed.json. Copia ese archivo en public/data/inventory-seed.json antes de subir a GitHub/Vercel.`,
+      });
+    } catch (error: any) {
+      setStatusBanner({ type: 'error', text: error?.message || 'No se pudo exportar el inventario para Vercel.' });
+    } finally {
+      setIsSyncingVercel(false);
+    }
+  };
+
+  const handleImportSeedFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !isAdmin) return;
+    setIsSyncingVercel(true);
+    setStatusBanner(null);
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const rawProducts = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.products)
+          ? parsed.products
+          : [];
+      if (rawProducts.length === 0) {
+        throw new Error('El archivo JSON no contiene repuestos válidos.');
+      }
+
+      if (isStaticHostEnvironment() || !navigator.onLine) {
+        const count = importInventorySnapshotToLocalStore(
+          rawProducts,
+          String(parsed?.generated_at || `${rawProducts.length}-${Date.now()}`)
+        );
+        setStatusBanner({
+          type: 'success',
+          text: `Se cargaron ${count.toLocaleString()} repuestos en este navegador.`,
+        });
+      } else {
+        const CHUNK_SIZE = 500;
+        let totalUpserted = 0;
+        for (let i = 0; i < rawProducts.length; i += CHUNK_SIZE) {
+          const chunk = rawProducts.slice(i, i + CHUNK_SIZE);
+          const res = await apiFetch('/api/products/bulk-migrate', {
+            method: 'POST',
+            body: JSON.stringify({ items: chunk, mode: 'upsert' }),
+          });
+          totalUpserted += (res.inserted || 0) + (res.updated || 0);
+        }
+        importInventorySnapshotToLocalStore(
+          rawProducts,
+          String(parsed?.generated_at || `${rawProducts.length}-${Date.now()}`)
+        );
+        setStatusBanner({
+          type: 'success',
+          text: `Sincronizados ${totalUpserted.toLocaleString()} repuestos desde ${file.name}.`,
+        });
+      }
+    } catch (error: any) {
+      setStatusBanner({ type: 'error', text: error?.message || 'Error al importar el archivo JSON.' });
+    } finally {
+      setIsSyncingVercel(false);
+    }
+  };
+
   return (
     <div className="max-w-4xl space-y-8">
+      {statusBanner && (
+        <div
+          className={`p-4 rounded-2xl border flex items-center gap-3 text-sm font-bold ${
+            statusBanner.type === 'success'
+              ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-50 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+          }`}
+        >
+          {statusBanner.type === 'success' ? (
+            <CheckCircle2 className="w-5 h-5 shrink-0" />
+          ) : (
+            <AlertCircle className="w-5 h-5 shrink-0" />
+          )}
+          <span className="flex-1">{statusBanner.text}</span>
+          <button
+            type="button"
+            onClick={() => setStatusBanner(null)}
+            className="text-xs uppercase font-black opacity-70 hover:opacity-100"
+          >
+            Cerrar
+          </button>
+        </div>
+      )}
+
       <div className="bg-white dark:bg-slate-900 rounded-3xl p-8 border border-slate-100 dark:border-slate-800 shadow-sm flex items-center justify-between">
         <div className="flex items-center gap-4">
           <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${dbStatus === 'ok' ? 'bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400' : 'bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400'}`}>
@@ -123,29 +262,18 @@ export default function Settings() {
             <div>
               <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-2">
                 <Coins className="w-4 h-4 text-brand" />
-                Moneda del Sistema (Latinoamérica)
+                Moneda del Sistema
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <select 
-                  value={currency.code}
-                  onChange={(e) => {
-                    const selected = LATAM_CURRENCIES.find(c => c.code === e.target.value);
-                    if (selected) setCurrency(selected);
-                  }}
-                  className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-brand outline-none appearance-none text-slate-900 dark:text-white"
-                >
-                  {LATAM_CURRENCIES.map(c => (
-                    <option key={c.code} value={c.code}>
-                      {c.code} - {c.name} ({c.symbol})
-                    </option>
-                  ))}
-                </select>
+                <div className="w-full px-4 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-slate-900 dark:text-white font-bold text-sm flex items-center">
+                  USD - Dólar Estadounidense ($)
+                </div>
                 <div className="px-4 py-2 bg-brand/10 border border-brand/20 rounded-xl flex items-center justify-between">
-                  <span className="text-xs font-bold text-brand uppercase">Símbolo Actual</span>
-                  <span className="text-lg font-black text-brand">{currency.symbol}</span>
+                  <span className="text-xs font-bold text-brand uppercase">Moneda Activa</span>
+                  <span className="text-lg font-black text-brand">{currency.symbol} USD</span>
                 </div>
               </div>
-              <p className="mt-2 text-xs text-slate-400 dark:text-slate-500 italic">Este símbolo se aplicará en todo el sistema (Dashboard, POS, Productos, etc.)</p>
+              <p className="mt-2 text-xs text-slate-400 dark:text-slate-500 italic">Todos los precios, ventas y cotizaciones PDF operan exclusivamente en Dólares ($ USD).</p>
             </div>
           </div>
           <div className="pt-4 border-t border-slate-50 dark:border-slate-800 flex justify-end">
@@ -234,80 +362,64 @@ export default function Settings() {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
         <div className="space-y-1">
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white">Publicar Stock en Vercel</h3>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Lleva todo tu inventario local (5,000+ repuestos) a Vercel para que se vea desde cualquier dispositivo.
+          </p>
+        </div>
+        <div className="md:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm p-6 space-y-5">
+          <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-800/50 text-xs text-amber-900 dark:text-amber-200 space-y-2 leading-relaxed">
+            <p className="font-black uppercase tracking-wider flex items-center gap-2">
+              <Globe className="w-4 h-4 text-amber-600" />
+              ¿Cómo pasar tu stock local a Vercel?
+            </p>
+            <ol className="list-decimal list-inside space-y-1 font-medium">
+              <li>
+                En tu proyecto local, haz clic en <strong>Exportar inventory-seed.json</strong> (o ejecuta{' '}
+                <code className="px-1.5 py-0.5 rounded bg-black/10 font-mono">npm run export:vercel</code> en tu PC).
+              </li>
+              <li>
+                Guarda ese archivo dentro de la carpeta{' '}
+                <code className="px-1.5 py-0.5 rounded bg-black/10 font-mono">public/data/inventory-seed.json</code>.
+              </li>
+              <li>
+                Sube a GitHub y despliega en Vercel: el sistema cargará todo el inventario automáticamente al abrir la web.
+              </li>
+            </ol>
+          </div>
+
+          <div className="flex flex-col sm:flex-row gap-3">
+            <button
+              type="button"
+              onClick={handleExportVercelSeed}
+              disabled={!isAdmin || isSyncingVercel}
+              className="flex-1 px-4 py-3 bg-brand hover:bg-brand-muted text-white font-bold rounded-xl transition-all flex items-center justify-center gap-2 text-xs uppercase tracking-wider shadow-md shadow-brand/20 disabled:opacity-50"
+            >
+              <CloudUpload className="w-4 h-4" />
+              {isSyncingVercel ? 'Procesando...' : 'Exportar inventory-seed.json'}
+            </button>
+
+            <label className="flex-1 px-4 py-3 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-all flex items-center justify-center gap-2 text-xs uppercase tracking-wider cursor-pointer">
+              <Upload className="w-4 h-4 text-brand" />
+              Cargar inventory-seed.json aquí
+              <input type="file" accept=".json,application/json" className="hidden" onChange={handleImportSeedFile} />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+        <div className="space-y-1">
           <h3 className="text-lg font-bold text-slate-900 dark:text-white">Base de Datos</h3>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Mantenimiento, respaldos y datos de prueba.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Respaldos generales del sistema.</p>
         </div>
         <div className="md:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm p-6 space-y-6">
           <div className="flex flex-col sm:flex-row gap-4">
-            <button 
+            <button
               onClick={handleExportBackup}
               className="flex-1 px-4 py-3 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-bold rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 transition-all flex items-center justify-center gap-2"
             >
-              <Database className="w-4 h-4" /> Exportar Backup
-            </button>
-            <button 
-              onClick={async () => {
-                if (!confirm('¿Cargar datos de demostración? Esto añadirá productos, clientes y ventas de prueba.')) return;
-                try {
-                  setDbStatus('checking');
-                  // 1. Seed Tractor Spare Parts Products
-                  const products = [
-                    { name: 'BOMBA DE AGUA MF 290/292 MOTOR PERKINS', barcode: '02427', oem_codes: 'U5MW0104 / 41313201', brand: 'MASSEY FERGUSON', unit_type: 'UNIDAD', supplier_name: 'IMPORTADORA AGRO SUR', cost_price: 210, price: 320, stock: 12, min_stock: 0, category: 'REFRIGERACION' },
-                    { name: 'DISCO DE EMBRAGUE 12 PULGADAS VALMET/VALTRA', barcode: '05601', oem_codes: '80224900 / 228014', brand: 'VALMET VALTRA', unit_type: 'UNIDAD', supplier_name: 'TRACTOREPUESTOS S.R.L.', cost_price: 380, price: 540, stock: 8, min_stock: 2, category: 'EMBRAGUE Y TRANSMISION' },
-                    { name: 'FILTRO HIDRAULICO NEW HOLLAND TL/TM', barcode: '13430', oem_codes: '84226258 / 5174044', brand: 'NEW HOLLAND', unit_type: 'UNIDAD', supplier_name: 'AGRO DIESEL LTDA.', cost_price: 85, price: 135, stock: 24, min_stock: 4, category: 'SISTEMA HIDRAULICO' },
-                  ];
-                  
-                  for(const p of products) await apiFetch('/api/products', { method: 'POST', body: JSON.stringify(p) });
-
-                  // 2. Seed Workshop & Estancia Customers
-                  const customers = [
-                    { name: 'Estancia Agrícola El Dorado', email: 'compras@eldoradoagro.bo', phone: '71023456', address: 'Carretera al Norte Km 32' },
-                    { name: 'Taller Mecánico El Tractor', email: 'taller@eltractor.bo', phone: '76543210', address: 'Av. Doble Vía La Guardia Km 7' },
-                    { name: 'Cooperativa Agrícola San Julián', email: 'repuestos@coopsanjulian.bo', phone: '33445566', address: 'San Julián - Santa Cruz' }
-                  ];
-                  for(const c of customers) await apiFetch('/api/customers', { method: 'POST', body: JSON.stringify(c) });
-
-                  // 3. Seed Sales (Past 7 days)
-                  const fetchedProducts = await apiFetch('/api/products');
-                  if (fetchedProducts.length > 0) {
-                    for(let i = 0; i < 7; i++) {
-                      const date = new Date();
-                      date.setDate(date.getDate() - i);
-                      const sale = {
-                        customer_id: 1,
-                        client_name: 'Estancia Agrícola El Dorado',
-                        items: [{
-                          product_id: fetchedProducts[0].id,
-                          name: fetchedProducts[0].name,
-                          quantity: 1,
-                          price: fetchedProducts[0].price,
-                          total: fetchedProducts[0].price
-                        }],
-                        total: fetchedProducts[0].price,
-                        payment_method: 'CASH',
-                        created_at: date.toISOString()
-                      };
-                      await apiFetch('/api/sales', { method: 'POST', body: JSON.stringify(sale) });
-                    }
-                  }
-
-                  alert('¡Sistema poblado con éxito! Revisa el Dashboard.');
-                  window.location.reload();
-                } catch (err) {
-                  console.error(err);
-                  alert('Error al cargar datos.');
-                } finally {
-                  setDbStatus('ok');
-                }
-              }}
-              className="flex-1 px-4 py-3 bg-brand/10 border border-brand/20 text-brand font-bold rounded-xl hover:bg-brand/20 transition-all flex items-center justify-center gap-2"
-            >
-              <Save className="w-4 h-4" /> Cargar Modo Demo
-            </button>
-          </div>
-          <div className="flex items-center gap-4">
-            <button className="flex-1 px-4 py-3 border border-red-100 dark:border-red-900/50 text-red-600 dark:text-red-400 font-bold rounded-xl hover:bg-red-50 dark:hover:bg-red-900/20 transition-all flex items-center justify-center gap-2 text-center">
-              Limpiar Logs Antiguos
+              <Database className="w-4 h-4" /> Exportar Backup Completo
             </button>
           </div>
         </div>

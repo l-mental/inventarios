@@ -1,8 +1,22 @@
+export type UserRole = 'Admin' | 'Admin2' | 'Vendedor';
+
+export const ADMIN_ROLES: UserRole[] = ['Admin', 'Admin2'];
+
+export function isAdminRole(role?: string | null): boolean {
+  return role === 'Admin' || role === 'Admin2';
+}
+
+export function getRoleLabel(role?: string | null): string {
+  if (role === 'Admin') return 'Administrador Principal';
+  if (role === 'Admin2') return 'Administrador Secundario';
+  return 'Vendedor';
+}
+
 export interface User {
   id: number;
   username: string;
   full_name: string;
-  role: 'Admin' | 'Vendedor';
+  role: UserRole;
   role_id?: number;
   password?: string;
 }
@@ -33,6 +47,10 @@ export interface Product {
   width_m?: number;
   standard_length_m?: number;
   unit_type?: string;
+  location_shelf?: string;
+  location_row?: string;
+  location_bin?: string;
+  location_side?: string;
 }
 
 export interface Customer {
