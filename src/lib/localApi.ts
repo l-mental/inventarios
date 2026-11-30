@@ -351,17 +351,29 @@ export function getStore(): LocalStore {
   }
   const initial = createInitialStore();
   memoryStore = initial;
-  saveStore(initial);
   return initial;
+}
+
+function writeCompactLocalStorage(store: LocalStore) {
+  try {
+    if (store.products.length <= 300) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+      return;
+    }
+  } catch {
+    // Fall through to compact storage without products when exceeding localStorage quota
+  }
+  try {
+    const compact = { ...store, products: [] };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
+  } catch {
+    // Ignore storage quota errors in constrained environments
+  }
 }
 
 export function saveStore(store: LocalStore) {
   memoryStore = store;
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-  } catch {
-    // Catalogs with 5,000+ products can exceed localStorage 5MB quota; persist full store in IndexedDB below
-  }
+  writeCompactLocalStorage(store);
   void saveStoreToIdb(store);
 }
 
@@ -379,37 +391,93 @@ export function importInventorySnapshotToLocalStore(rawProducts: any[], signatur
   return normalized.length;
 }
 
-async function ensureStaticInventorySeeded(): Promise<void> {
+async function fetchOrLoadStaticSeed(): Promise<{ rawProducts: any[]; sig: string } | null> {
+  // 1. Try static public JSON first
+  try {
+    const res = await fetch('/data/inventory-seed.json', { cache: 'no-cache' });
+    if (res.ok) {
+      const text = await res.text();
+      if (text && !text.trimStart().startsWith('<')) {
+        const data = JSON.parse(text);
+        const rawProducts = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.products)
+            ? data.products
+            : [];
+        if (rawProducts.length > 0) {
+          return {
+            rawProducts,
+            sig: String(data?.generated_at || data?.version || rawProducts.length),
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall back to bundled seed module below
+  }
+
+  // 2. Fallback to bundled JSON chunk inside dist/assets/
+  try {
+    const mod: any = await import('../data/inventorySeed.json');
+    const data = mod?.default || mod;
+    const rawProducts = Array.isArray(data)
+      ? data
+      : Array.isArray(data?.products)
+        ? data.products
+        : [];
+    if (rawProducts.length > 0) {
+      return {
+        rawProducts,
+        sig: String(data?.generated_at || data?.version || rawProducts.length),
+      };
+    }
+  } catch {
+    // No bundled seed available
+  }
+
+  return null;
+}
+
+export async function ensureStaticInventorySeeded(): Promise<void> {
   if (typeof window === 'undefined') return;
   if (staticHydrationPromise) return staticHydrationPromise;
 
+  let loaded = false;
   staticHydrationPromise = (async () => {
     try {
       const current = getStore();
       const idbStore = await loadStoreFromIdb();
       if (idbStore && Array.isArray(idbStore.products) && idbStore.products.length > current.products.length) {
-        memoryStore = normalizeParsedStore(idbStore);
+        const merged = normalizeParsedStore({
+          ...current,
+          ...idbStore,
+          products: idbStore.products,
+          settings: { ...current.settings, ...(idbStore.settings || {}) },
+        });
+        memoryStore = merged;
       }
 
       const activeStore = getStore();
-      const res = await fetch('/data/inventory-seed.json', { cache: 'no-cache' });
-      const contentType = res.headers.get('content-type') || '';
-      if (!res.ok || !contentType.includes('application/json')) return;
+      const seed = await fetchOrLoadStaticSeed();
+      if (!seed) return;
 
-      const data = await res.json();
-      const rawProducts = Array.isArray(data)
-        ? data
-        : Array.isArray(data?.products)
-          ? data.products
-          : [];
-      if (rawProducts.length === 0) return;
+      const needsSync =
+        activeStore.settings.inventory_seed_signature !== seed.sig ||
+        (activeStore.products.length <= 100 && seed.rawProducts.length > 100);
 
-      const sig = String(data?.generated_at || data?.version || rawProducts.length);
-      if (activeStore.settings.inventory_seed_signature !== sig) {
-        importInventorySnapshotToLocalStore(rawProducts, sig);
+      if (needsSync) {
+        const count = importInventorySnapshotToLocalStore(seed.rawProducts, seed.sig);
+        if (count > 0) {
+          await saveStoreToIdb(getStore());
+        }
       }
+      loaded = true;
     } catch {
-      // No static seed file deployed yet; fallback to default catalog
+      // Allow retry on next request
+    } finally {
+      if (!loaded) {
+        staticHydrationPromise = null;
+      }
     }
   })();
 
@@ -1581,6 +1649,10 @@ let interceptorInstalled = false;
 export function installLocalApiInterceptor() {
   if (typeof window === 'undefined' || interceptorInstalled) return;
   interceptorInstalled = true;
+
+  if (isStaticHostEnvironment()) {
+    void ensureStaticInventorySeeded();
+  }
 
   if (typeof window.fetch !== 'function') return;
 

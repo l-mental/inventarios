@@ -395,9 +395,135 @@ const seed = () => {
     });
   }
 
-  // Seed Tractor Spare Parts (91 items)
+  // Seed Tractor Spare Parts from inventory-seed.json (or 91-item fallback if seed file is absent)
+  const seedCandidates = [
+    path.resolve(process.cwd(), 'public', 'data', 'inventory-seed.json'),
+    path.resolve(__dirname, 'public', 'data', 'inventory-seed.json'),
+    path.resolve(__dirname, 'dist', 'data', 'inventory-seed.json'),
+    path.resolve(process.cwd(), 'dist', 'data', 'inventory-seed.json'),
+  ];
+  const seedPath = seedCandidates.find((p) => fs.existsSync(p));
+  let hydratedFromSeedFile = false;
+
+  if (seedPath) {
+    try {
+      const seedRaw = JSON.parse(fs.readFileSync(seedPath, 'utf8'));
+      const seedProducts = Array.isArray(seedRaw)
+        ? seedRaw
+        : Array.isArray(seedRaw?.products)
+          ? seedRaw.products
+          : [];
+      if (seedProducts.length > 0) {
+        const seedSig = String(seedRaw?.generated_at || seedRaw?.version || seedProducts.length);
+        const storedSigRow = db
+          .prepare("SELECT value FROM system_settings WHERE key = 'inventory_seed_signature'")
+          .get() as { value: string } | undefined;
+        const activeCountRow = db
+          .prepare('SELECT count(*) as count FROM products WHERE active = 1')
+          .get() as { count: number };
+
+        if (storedSigRow?.value !== seedSig || (activeCountRow.count <= 100 && seedProducts.length > 100)) {
+          console.log(`Synchronizing ${seedProducts.length} products from ${path.basename(seedPath)} into SQLite...`);
+          const seedIds = new Set<number>(seedProducts.map((p: any, idx: number) => Number(p?.id) || idx + 1));
+          const existingRows = db.prepare('SELECT id FROM products').all() as { id: number }[];
+          const deactivateStmt = db.prepare('UPDATE products SET active = 0 WHERE id = ?');
+          const upsertStmt = db.prepare(`
+            INSERT INTO products (
+              id, name, description, price, cost_price, stock, min_stock, branch_stocks,
+              category, brand, oem_codes, supplier_name, barcode, batch_number, expiry_date,
+              is_combo, combo_items, unit_type, location_shelf, location_row, location_bin, location_side, active
+            ) VALUES (
+              @id, @name, @description, @price, @cost_price, @stock, @min_stock, @branch_stocks,
+              @category, @brand, @oem_codes, @supplier_name, @barcode, @batch_number, @expiry_date,
+              @is_combo, @combo_items, @unit_type, @location_shelf, @location_row, @location_bin, @location_side, 1
+            )
+            ON CONFLICT(id) DO UPDATE SET
+              name = excluded.name,
+              description = excluded.description,
+              price = excluded.price,
+              cost_price = excluded.cost_price,
+              stock = excluded.stock,
+              min_stock = excluded.min_stock,
+              branch_stocks = excluded.branch_stocks,
+              category = excluded.category,
+              brand = excluded.brand,
+              oem_codes = excluded.oem_codes,
+              supplier_name = excluded.supplier_name,
+              barcode = excluded.barcode,
+              batch_number = excluded.batch_number,
+              expiry_date = excluded.expiry_date,
+              is_combo = excluded.is_combo,
+              combo_items = excluded.combo_items,
+              unit_type = excluded.unit_type,
+              location_shelf = excluded.location_shelf,
+              location_row = excluded.location_row,
+              location_bin = excluded.location_bin,
+              location_side = excluded.location_side,
+              active = 1
+          `);
+
+          const syncTx = db.transaction(() => {
+            for (const row of existingRows) {
+              if (!seedIds.has(Number(row.id))) {
+                deactivateStmt.run(row.id);
+              }
+            }
+            seedProducts.forEach((p: any, idx: number) => {
+              const idVal = Number(p?.id) || idx + 1;
+              const stockVal = Math.max(0, Number(p?.stock || 0) || 0);
+              const branchStocks =
+                typeof p?.branch_stocks === 'string'
+                  ? p.branch_stocks
+                  : JSON.stringify(
+                      p?.branch_stocks && typeof p.branch_stocks === 'object'
+                        ? p.branch_stocks
+                        : { 'Sucursal Central': stockVal, 'Sucursal Norte': 0, 'Sucursal Sur': 0 }
+                    );
+              upsertStmt.run({
+                id: idVal,
+                name: String(p?.name || 'SIN NOMBRE').trim(),
+                description: p?.description ?? '',
+                price: Number(p?.price || 0) || 0,
+                cost_price: Number(p?.cost_price || 0) || 0,
+                stock: stockVal,
+                min_stock: Math.max(0, Number(p?.min_stock || 0) || 0),
+                branch_stocks: branchStocks,
+                category: String(p?.category || 'GENERAL').trim(),
+                brand: String(p?.brand || 'GENERAL').trim(),
+                oem_codes: String(p?.oem_codes || ''),
+                supplier_name: String(p?.supplier_name || p?.batch_number || 'GENERAL'),
+                barcode: String(p?.barcode || idVal),
+                batch_number: String(p?.batch_number || p?.supplier_name || 'GENERAL'),
+                expiry_date: String(p?.expiry_date || '2030-12-31'),
+                is_combo: p?.is_combo ? 1 : 0,
+                combo_items: p?.combo_items
+                  ? typeof p.combo_items === 'string'
+                    ? p.combo_items
+                    : JSON.stringify(p.combo_items)
+                  : null,
+                unit_type: String(p?.unit_type || 'UNIDAD'),
+                location_shelf: String(p?.location_shelf || '').trim().toUpperCase(),
+                location_row: String(p?.location_row || '').trim().toUpperCase(),
+                location_bin: String(p?.location_bin || '').trim().toUpperCase(),
+                location_side: String(p?.location_side || '').trim().toUpperCase(),
+              });
+            });
+            db.prepare('INSERT OR REPLACE INTO system_settings (key, value) VALUES (?, ?)').run(
+              'inventory_seed_signature',
+              seedSig
+            );
+          });
+          syncTx();
+        }
+        hydratedFromSeedFile = true;
+      }
+    } catch (seedErr) {
+      console.error('Error hydrating SQLite from inventory-seed.json:', seedErr);
+    }
+  }
+
   const productsCount = db.prepare('SELECT count(*) as count FROM products WHERE active = 1').get() as { count: number };
-  if (productsCount.count === 0) {
+  if (!hydratedFromSeedFile && productsCount.count === 0) {
     console.log('Seeding 91 tractor spare parts products');
     const adminUser = db.prepare('SELECT id FROM users WHERE username = ?').get('admin') as { id: number };
     const insertProduct = db.prepare(`
@@ -431,6 +557,7 @@ const seed = () => {
       }
     });
   }
+
 
   // Seed Customers
   const customersCount = db.prepare('SELECT count(*) as count FROM customers').get() as { count: number };

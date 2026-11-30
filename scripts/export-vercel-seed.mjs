@@ -53,14 +53,17 @@ const compactProducts = rows.map((p) => {
   return item;
 });
 
-fs.mkdirSync(outDir, { recursive: true });
-fs.writeFileSync(
-  outFile,
-  JSON.stringify({
-    generated_at: new Date().toISOString(),
-    count: compactProducts.length,
-    products: compactProducts,
-  })
-);
+const outPayload = JSON.stringify({
+  generated_at: new Date().toISOString(),
+  count: compactProducts.length,
+  products: compactProducts,
+});
 
-console.log(`Exportados ${compactProducts.length} repuestos desde sales_system.db -> public/data/inventory-seed.json`);
+fs.mkdirSync(outDir, { recursive: true });
+fs.writeFileSync(outFile, outPayload);
+
+const srcSeedFile = path.join(rootDir, 'src', 'data', 'inventorySeed.json');
+fs.mkdirSync(path.dirname(srcSeedFile), { recursive: true });
+fs.writeFileSync(srcSeedFile, outPayload);
+
+console.log(`Exportados ${compactProducts.length} repuestos desde sales_system.db -> public/data/inventory-seed.json y src/data/inventorySeed.json`);

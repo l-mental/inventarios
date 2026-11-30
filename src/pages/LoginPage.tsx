@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { handleLocalAuthLogin, isStaticHostEnvironment } from '../lib/localApi';
+import { ensureStaticInventorySeeded, handleLocalAuthLogin, isStaticHostEnvironment } from '../lib/localApi';
 import { downloadLaravelZip } from '../lib/downloadLaravel';
 import { Loader2, ArrowRight, Wrench, Layers, ShieldCheck, Cog, Download } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
@@ -22,6 +22,7 @@ export default function LoginPage() {
       let authData: { token: string; user: any } | null = null;
 
       if (isStaticHostEnvironment() || !navigator.onLine) {
+        await ensureStaticInventorySeeded();
         authData = handleLocalAuthLogin(username, password);
       } else {
         try {
