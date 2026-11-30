@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Customer, Product } from '../types';
+import { Customer, Product, isAdminRole } from '../types';
 import { useAuth } from '../context/AuthContext';
+import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
 import {
+  BASE_INTERNAL_EXCHANGE_RATE,
+  InternalRateMode,
   MONTANO_DEFAULTS,
   QuotationPdfPayload,
+  computeRateAdjustedPrice,
   downloadQuotationPdf,
   numeroALetrasDolares,
   openQuotationPdfInNewTab,
@@ -59,11 +63,17 @@ export default function PosQuotationModal({
   cart,
   selectedCustomer,
   initialDiscount = 0,
-  nextQuoteNumber = '11001',
+  nextQuoteNumber = '11505',
   onSuccess,
 }: PosQuotationModalProps) {
   const { user } = useAuth();
+  const { settings } = useSettings();
   const { apiFetch } = useApi();
+  const isAdmin = isAdminRole(user?.role);
+  const systemBaseRate = useMemo(() => {
+    const parsed = parseFloat(settings?.exchange_rate || String(BASE_INTERNAL_EXCHANGE_RATE));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : BASE_INTERNAL_EXCHANGE_RATE;
+  }, [settings?.exchange_rate]);
 
   const [quoteNumber, setQuoteNumber] = useState(nextQuoteNumber);
   const [customerName, setCustomerName] = useState('');
@@ -82,6 +92,8 @@ export default function PosQuotationModal({
   const [discountInput, setDiscountInput] = useState(String(initialDiscount || 0));
   const [paidInput, setPaidInput] = useState('0');
   const [targetTotalInput, setTargetTotalInput] = useState('');
+  const [exchangeRateInput, setExchangeRateInput] = useState(String(BASE_INTERNAL_EXCHANGE_RATE));
+  const [rateMode, setRateMode] = useState<InternalRateMode>('proportional');
   const [whatsappPhone, setWhatsappPhone] = useState('');
 
   const [items, setItems] = useState<QuoteItem[]>([]);
@@ -123,6 +135,8 @@ export default function PosQuotationModal({
     setDiscountInput(String(initialDiscount || 0));
     setPaidInput('0');
     setTargetTotalInput('');
+    setExchangeRateInput(systemBaseRate.toFixed(2));
+    setRateMode('proportional');
 
     setItems(
       cart.map((ci, idx) => ({
@@ -153,7 +167,7 @@ export default function PosQuotationModal({
 
   const currentPdfPayload: QuotationPdfPayload = useMemo(
     () => ({
-      quoteNumber: quoteNumber || '11001',
+      quoteNumber: quoteNumber || '11505',
       dateFormatted: formatDateLatam(new Date()),
       customerName: customerName.trim() || 'CLIENTE GENERAL',
       customerCode: customerCode.trim() || 'S/N',
@@ -274,8 +288,29 @@ export default function PosQuotationModal({
     setFeedback({ type: 'success', text: `Precios de la cotización ajustados a $${target.toFixed(2)} USD.` });
   };
 
+  const applyInternalExchangeRate = (nextRateStr: string, nextMode: InternalRateMode = rateMode) => {
+    setExchangeRateInput(nextRateStr);
+    setRateMode(nextMode);
+    const parsedRate = parseFloat(nextRateStr);
+    if (!Number.isFinite(parsedRate) || parsedRate <= 0) return;
+
+    setItems(prev =>
+      prev.map(it => {
+        const adjusted = computeRateAdjustedPrice(it.basePrice, parsedRate, nextMode, systemBaseRate);
+        return {
+          ...it,
+          unitPrice: adjusted,
+          manualPrice: Math.abs(adjusted - it.basePrice) > 0.001,
+        };
+      })
+    );
+    setSavedPayload(null);
+  };
+
   const handleResetAllPrices = () => {
     setItems(prev => prev.map(it => ({ ...it, unitPrice: it.basePrice, manualPrice: false })));
+    setExchangeRateInput(systemBaseRate.toFixed(2));
+    setRateMode('proportional');
     setDiscountInput('0');
     setTargetTotalInput('');
     setSavedPayload(null);
@@ -303,6 +338,7 @@ export default function PosQuotationModal({
           customer_city: currentPdfPayload.customerAddress,
           customer_email: currentPdfPayload.customerEmail,
           quote_number: currentPdfPayload.quoteNumber,
+          exchange_rate: parseFloat(exchangeRateInput) || systemBaseRate,
           currency_mode: 'USD',
           tractor_model: currentPdfPayload.tractorModel,
           sale_condition: currentPdfPayload.saleCondition,
@@ -411,85 +447,133 @@ export default function PosQuotationModal({
 
           <div className="space-y-4 sm:space-y-5">
             {/* Top Quick Action & Total Bar */}
-            <div className="bg-slate-900 text-white rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 border border-slate-800">
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase text-slate-400">Total Cotizado:</span>
-                  <span className="font-mono font-black text-sm text-emerald-400">
-                    ${total.toFixed(2)} USD
-                  </span>
+            <div className="bg-slate-900 text-white rounded-xl p-3.5 space-y-3 border border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 flex items-center gap-2">
+                    <span className="text-[10px] font-black uppercase text-slate-400">Total Cotizado:</span>
+                    <span className="font-mono font-black text-sm text-emerald-400">
+                      ${total.toFixed(2)} USD
+                    </span>
+                  </div>
+
+                  {/* Quick Total Price Adjustment */}
+                  <div className="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
+                    <span className="text-[10px] font-black uppercase text-slate-300 whitespace-nowrap">
+                      Modificar Total ($):
+                    </span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      placeholder={total.toFixed(2)}
+                      value={targetTotalInput}
+                      onChange={e => setTargetTotalInput(e.target.value)}
+                      className="w-24 bg-slate-950 border border-slate-600 rounded px-2 py-1 text-right font-mono font-black text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleApplyTargetTotal}
+                      className="px-2.5 py-1 rounded bg-brand hover:bg-brand/90 text-white text-[10px] font-black uppercase tracking-wider"
+                    >
+                      Aplicar
+                    </button>
+                    {hasAnyModifiedPrice && (
+                      <button
+                        type="button"
+                        onClick={handleResetAllPrices}
+                        title="Restaurar precios originales de catálogo"
+                        className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 text-amber-300"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
 
-                {/* Quick Total Price Adjustment */}
-                <div className="flex items-center gap-1.5 bg-slate-800 px-2.5 py-1 rounded-lg border border-slate-700">
-                  <span className="text-[10px] font-black uppercase text-slate-300 whitespace-nowrap">
-                    Modificar Total ($):
-                  </span>
+                <div className="flex flex-wrap items-center gap-2">
                   <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder={total.toFixed(2)}
-                    value={targetTotalInput}
-                    onChange={e => setTargetTotalInput(e.target.value)}
-                    className="w-24 bg-slate-950 border border-slate-600 rounded px-2 py-1 text-right font-mono font-black text-xs text-white"
+                    type="text"
+                    placeholder="WhatsApp (ej. 67200573)"
+                    value={whatsappPhone}
+                    onChange={e => setWhatsappPhone(e.target.value)}
+                    className="w-44 px-3 py-2 rounded-lg bg-white text-slate-900 font-mono font-bold text-xs"
                   />
                   <button
                     type="button"
-                    onClick={handleApplyTargetTotal}
-                    className="px-2.5 py-1 rounded bg-brand hover:bg-brand/90 text-white text-[10px] font-black uppercase tracking-wider"
+                    disabled={items.length === 0}
+                    onClick={handleWhatsAppPdf}
+                    className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-50"
                   >
-                    Aplicar
+                    <MessageCircle className="w-4 h-4" />
+                    Enviar PDF por WhatsApp
                   </button>
-                  {hasAnyModifiedPrice && (
-                    <button
-                      type="button"
-                      onClick={handleResetAllPrices}
-                      title="Restaurar precios originales de catálogo"
-                      className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 text-amber-300"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={loading || items.length === 0}
+                    onClick={handleSaveAndDownloadPdf}
+                    className="px-4 py-2 bg-brand hover:bg-brand/90 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                    {loading ? 'Guardando...' : 'Guardar y Descargar PDF'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={items.length === 0}
+                    onClick={() => openQuotationPdfInNewTab(savedPayload || currentPdfPayload)}
+                    className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-50"
+                  >
+                    <Printer className="w-4 h-4" />
+                    Imprimir PDF
+                  </button>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="WhatsApp (ej. 67200573)"
-                  value={whatsappPhone}
-                  onChange={e => setWhatsappPhone(e.target.value)}
-                  className="w-44 px-3 py-2 rounded-lg bg-white text-slate-900 font-mono font-bold text-xs"
-                />
-                <button
-                  type="button"
-                  disabled={items.length === 0}
-                  onClick={handleWhatsAppPdf}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  Enviar PDF por WhatsApp
-                </button>
-                <button
-                  type="button"
-                  disabled={loading || items.length === 0}
-                  onClick={handleSaveAndDownloadPdf}
-                  className="px-4 py-2 bg-brand hover:bg-brand/90 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-                  {loading ? 'Guardando...' : 'Guardar y Descargar PDF'}
-                </button>
-                <button
-                  type="button"
-                  disabled={items.length === 0}
-                  onClick={() => openQuotationPdfInNewTab(savedPayload || currentPdfPayload)}
-                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 disabled:opacity-50"
-                >
-                  <Printer className="w-4 h-4" />
-                  Imprimir PDF
-                </button>
-              </div>
+              {isAdmin && (
+                <div className="pt-2.5 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                      T.C. Interno (Solo Sistema · No sale en PDF):
+                    </span>
+                    <input
+                      type="number"
+                      min="0.01"
+                      step="0.01"
+                      value={exchangeRateInput}
+                      onChange={e => applyInternalExchangeRate(e.target.value, rateMode)}
+                      className="w-20 bg-slate-950 border border-amber-500/40 rounded px-2 py-1 text-right font-mono font-black text-xs text-amber-300"
+                    />
+                    <select
+                      value={rateMode}
+                      onChange={e => applyInternalExchangeRate(exchangeRateInput, e.target.value as InternalRateMode)}
+                      className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-[10px] font-bold text-slate-200"
+                    >
+                      <option value="proportional">Proporcional (× T.C. / {systemBaseRate})</option>
+                      <option value="inverse">Inverso (× {systemBaseRate} / T.C.)</option>
+                      <option value="direct">Multiplicar Directo (× T.C.)</option>
+                    </select>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[6.96, 7.5, 8.5, 9.5, 10.5, 11.0].map(preset => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => applyInternalExchangeRate(preset.toFixed(2), rateMode)}
+                          className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors ${
+                            Math.abs((parseFloat(exchangeRateInput) || 0) - preset) < 0.001
+                              ? 'bg-amber-500 text-slate-950 border-amber-400'
+                              : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500'
+                          }`}
+                        >
+                          {preset.toFixed(2)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <span className="text-[10px] text-slate-400">
+                    Solo modifica los precios de esta cotización sin alterar el catálogo
+                  </span>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">

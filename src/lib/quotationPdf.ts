@@ -44,6 +44,31 @@ export const MONTANO_DEFAULTS = {
   website: 'www.montanotractor.com',
 };
 
+export const BASE_INTERNAL_EXCHANGE_RATE = 6.96;
+export type InternalRateMode = 'proportional' | 'inverse' | 'direct';
+
+export function computeRateAdjustedPrice(
+  basePrice: number,
+  rate: number,
+  mode: InternalRateMode = 'proportional',
+  baseRate: number = BASE_INTERNAL_EXCHANGE_RATE
+): number {
+  const safeBasePrice = Math.max(0, Number(basePrice || 0));
+  const safeBaseRate = baseRate > 0 ? baseRate : BASE_INTERNAL_EXCHANGE_RATE;
+  if (!Number.isFinite(rate) || rate <= 0) {
+    return Number(safeBasePrice.toFixed(2));
+  }
+  let factor = 1;
+  if (mode === 'proportional') {
+    factor = rate / safeBaseRate;
+  } else if (mode === 'inverse') {
+    factor = safeBaseRate / rate;
+  } else {
+    factor = rate;
+  }
+  return Math.max(0, Number((safeBasePrice * factor).toFixed(2)));
+}
+
 interface CachedPdfAssets {
   montanoLogo?: string;
   fiatagriLogo?: string;

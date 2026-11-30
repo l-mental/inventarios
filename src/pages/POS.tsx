@@ -1050,7 +1050,7 @@ export default function POS() {
           quotations.reduce((max, q) => {
             const n = parseInt(String(q.quote_number || q.id || '0'), 10);
             return Number.isFinite(n) ? Math.max(max, n) : max;
-          }, 11000) + 1
+          }, 11504) + 1
         )}
         onSuccess={quoteNum => {
           fetchAllData();

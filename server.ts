@@ -1680,9 +1680,16 @@ async function startServer() {
         notes || observations || 'Cotización válida según fecha indicada'
       );
       const quotationId = resQ.lastInsertRowid;
-      if (!quote_number) {
+      let assignedQuoteNumber = quote_number ? String(quote_number).trim() : '';
+      if (!assignedQuoteNumber) {
+        const existingNums = db.prepare('SELECT quote_number, id FROM quotations WHERE id != ?').all(quotationId) as { quote_number?: string; id: number }[];
+        const maxNum = existingNums.reduce((m, r) => {
+          const n = parseInt(String(r.quote_number || r.id || '0'), 10);
+          return Number.isFinite(n) ? Math.max(m, n) : m;
+        }, 11504);
+        assignedQuoteNumber = String(maxNum + 1);
         db.prepare('UPDATE quotations SET quote_number = ? WHERE id = ?').run(
-          String(11000 + Number(quotationId)),
+          assignedQuoteNumber,
           quotationId
         );
       }
@@ -1704,13 +1711,13 @@ async function startServer() {
           item.measurement_summary || null
         );
       }
-      return quotationId;
+      return { quotationId, assignedQuoteNumber };
     });
 
     try {
-      const id = transaction();
-      logAudit(req.user.id, 'CREATE', 'QUOTATION', Number(id), `Cotización creada por total: ${total} (TC: ${exchange_rate || 6.96})`);
-      res.json({ id, quote_number: quote_number || String(11000 + Number(id)) });
+      const { quotationId, assignedQuoteNumber } = transaction();
+      logAudit(req.user.id, 'CREATE', 'QUOTATION', Number(quotationId), `Cotización creada por total: ${total} (TC: ${exchange_rate || 6.96})`);
+      res.json({ id: quotationId, quote_number: assignedQuoteNumber });
     } catch (error: any) {
       res.status(400).json({ error: error.message });
     }

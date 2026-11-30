@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Customer, Product, Quotation } from '../types';
+import { Customer, Product, Quotation, isAdminRole } from '../types';
 import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
 import {
+  BASE_INTERNAL_EXCHANGE_RATE,
+  InternalRateMode,
   MONTANO_DEFAULTS,
   QuotationPdfPayload,
+  computeRateAdjustedPrice,
   downloadQuotationPdf,
   numeroALetrasDolares,
   openQuotationPdfInNewTab,
@@ -55,10 +58,15 @@ function formatDateLatam(date = new Date()): string {
 
 export default function Quotations() {
   const { user } = useAuth();
-  const { updateSetting } = useSettings();
+  const { settings, updateSetting } = useSettings();
   const { apiFetch } = useApi();
   const location = useLocation();
   const navigate = useNavigate();
+  const isAdmin = isAdminRole(user?.role);
+  const systemBaseRate = useMemo(() => {
+    const parsed = parseFloat(settings?.exchange_rate || String(BASE_INTERNAL_EXCHANGE_RATE));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : BASE_INTERNAL_EXCHANGE_RATE;
+  }, [settings?.exchange_rate]);
 
   const [activeView, setActiveView] = useState<'builder' | 'history'>('builder');
 
@@ -68,7 +76,7 @@ export default function Quotations() {
   const [loading, setLoading] = useState(false);
 
   // Quotation Editor state (all prices in USD)
-  const [quoteNumber, setQuoteNumber] = useState<string>('11001');
+  const [quoteNumber, setQuoteNumber] = useState<string>('11505');
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
   const [customerName, setCustomerName] = useState<string>('');
   const [customerCode, setCustomerCode] = useState<string>('S/N');
@@ -86,6 +94,8 @@ export default function Quotations() {
   const [discountInput, setDiscountInput] = useState<string>('0');
   const [paidInput, setPaidInput] = useState<string>('0');
   const [targetTotalInput, setTargetTotalInput] = useState<string>('');
+  const [exchangeRateInput, setExchangeRateInput] = useState<string>(String(BASE_INTERNAL_EXCHANGE_RATE));
+  const [rateMode, setRateMode] = useState<InternalRateMode>('proportional');
 
   const [items, setItems] = useState<QuoteItem[]>([]);
   const [productSearch, setProductSearch] = useState('');
@@ -119,10 +129,14 @@ export default function Quotations() {
       if (sysSettings?.phone) updateSetting('phone', sysSettings.phone);
       if (sysSettings?.company_website) updateSetting('company_website', sysSettings.company_website);
 
+      if (sysSettings?.exchange_rate) {
+        updateSetting('exchange_rate', sysSettings.exchange_rate);
+      }
+
       const maxNum = (quots as Quotation[]).reduce((max, q) => {
         const numeric = parseInt(String(q.quote_number || q.id || '0'), 10);
         return Number.isFinite(numeric) ? Math.max(max, numeric) : max;
-      }, 11000);
+      }, 11504);
       setQuoteNumber(String(maxNum + 1));
     } catch (err: any) {
       if (err.message !== 'Sesión expirada') {
@@ -206,6 +220,9 @@ export default function Quotations() {
   const addProduct = (product: Product) => {
     setSavedQuotationInfo(null);
     const catalogUsd = Number(Number(product.price).toFixed(2));
+    const activeRate = parseFloat(exchangeRateInput) || systemBaseRate;
+    const adjustedUsd = computeRateAdjustedPrice(catalogUsd, activeRate, rateMode, systemBaseRate);
+    const isRateModified = Math.abs(adjustedUsd - catalogUsd) > 0.001;
     setItems(prev => {
       const existing = prev.find(i => i.productId === product.id && !i.manualPrice);
       if (existing) {
@@ -221,9 +238,9 @@ export default function Quotations() {
           code: product.barcode || String(product.id).padStart(4, '0'),
           description: product.name,
           basePrice: catalogUsd,
-          unitPrice: catalogUsd,
+          unitPrice: adjustedUsd,
           quantity: 1,
-          manualPrice: false,
+          manualPrice: isRateModified,
         },
       ];
     });
@@ -314,8 +331,29 @@ export default function Quotations() {
     setFeedback({ type: 'success', text: `Precios de la cotización ajustados a $${target.toFixed(2)} USD.` });
   };
 
+  const applyInternalExchangeRate = (nextRateStr: string, nextMode: InternalRateMode = rateMode) => {
+    setExchangeRateInput(nextRateStr);
+    setRateMode(nextMode);
+    const parsedRate = parseFloat(nextRateStr);
+    if (!Number.isFinite(parsedRate) || parsedRate <= 0) return;
+
+    setItems(prev =>
+      prev.map(it => {
+        const adjusted = computeRateAdjustedPrice(it.basePrice, parsedRate, nextMode, systemBaseRate);
+        return {
+          ...it,
+          unitPrice: adjusted,
+          manualPrice: Math.abs(adjusted - it.basePrice) > 0.001,
+        };
+      })
+    );
+    setSavedQuotationInfo(null);
+  };
+
   const handleResetAllPrices = () => {
     setItems(prev => prev.map(it => ({ ...it, unitPrice: it.basePrice, manualPrice: false })));
+    setExchangeRateInput(systemBaseRate.toFixed(2));
+    setRateMode('proportional');
     setDiscountInput('0');
     setTargetTotalInput('');
     setSavedQuotationInfo(null);
@@ -323,7 +361,7 @@ export default function Quotations() {
 
   const currentPdfPayload: QuotationPdfPayload = useMemo(
     () => ({
-      quoteNumber: quoteNumber || '11001',
+      quoteNumber: quoteNumber || '11505',
       dateFormatted: formatDateLatam(new Date()),
       customerName: customerName.trim() || 'CLIENTE GENERAL',
       customerCode: customerCode.trim() || 'S/N',
@@ -387,7 +425,7 @@ export default function Quotations() {
     const qDate = q.created_at ? formatDateLatam(new Date(q.created_at)) : formatDateLatam(new Date());
 
     return {
-      quoteNumber: q.quote_number || String(11000 + q.id),
+      quoteNumber: q.quote_number || String(11504 + q.id),
       dateFormatted: qDate,
       customerName: q.customer_name || 'CLIENTE GENERAL',
       customerCode: q.customer_code || (q.customer_id ? String(q.customer_id).padStart(3, '0') : 'S/N'),
@@ -441,6 +479,7 @@ export default function Quotations() {
           customer_city: currentPdfPayload.customerAddress,
           customer_email: currentPdfPayload.customerEmail,
           quote_number: currentPdfPayload.quoteNumber,
+          exchange_rate: parseFloat(exchangeRateInput) || systemBaseRate,
           currency_mode: 'USD',
           tractor_model: currentPdfPayload.tractorModel,
           sale_condition: currentPdfPayload.saleCondition,
@@ -554,6 +593,8 @@ export default function Quotations() {
     setDiscountInput('0');
     setPaidInput('0');
     setTargetTotalInput('');
+    setExchangeRateInput(systemBaseRate.toFixed(2));
+    setRateMode('proportional');
     setItems([]);
     setActiveView('builder');
   };
@@ -799,74 +840,122 @@ export default function Quotations() {
         /* QUOTATION BUILDER (USD ONLY) + EXACT PDF PREVIEW */
         <div className="space-y-5">
           {/* Quick Price Control & Mode Banner */}
-          <div className="bg-slate-900 text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 border border-slate-800 shadow-md">
-            <div className="flex flex-wrap items-center gap-4">
-              <div className="flex items-center gap-2.5">
-                <DollarSign className="w-5 h-5 text-emerald-400" />
-                <div>
-                  <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400">
-                    Moneda de Cotización
-                  </p>
-                  <p className="text-sm font-black font-mono text-emerald-300">
-                    DÓLARES AMERICANOS ($ USD) ·{' '}
-                    <span className="text-slate-300 font-sans text-xs font-bold">
-                      Total Actual: ${total.toFixed(2)} USD
-                    </span>
-                  </p>
+          <div className="bg-slate-900 text-white rounded-xl p-4 space-y-3 border border-slate-800 shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex items-center gap-2.5">
+                  <DollarSign className="w-5 h-5 text-emerald-400" />
+                  <div>
+                    <p className="text-[9px] font-black uppercase tracking-[0.2em] text-slate-400">
+                      Moneda de Cotización
+                    </p>
+                    <p className="text-sm font-black font-mono text-emerald-300">
+                      DÓLARES AMERICANOS ($ USD) ·{' '}
+                      <span className="text-slate-300 font-sans text-xs font-bold">
+                        Total Actual: ${total.toFixed(2)} USD
+                      </span>
+                    </p>
+                  </div>
+                </div>
+
+                {/* Adjust Final Quote Total Directly */}
+                <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
+                  <span className="text-[10px] font-black uppercase text-slate-300 whitespace-nowrap">
+                    Modificar Total ($):
+                  </span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    placeholder={total.toFixed(2)}
+                    value={targetTotalInput}
+                    onChange={e => setTargetTotalInput(e.target.value)}
+                    className="w-24 bg-slate-950 border border-slate-600 rounded px-2 py-1 text-right font-mono font-black text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    disabled={items.length === 0}
+                    onClick={handleApplyTargetTotal}
+                    className="px-2.5 py-1 rounded bg-brand hover:bg-brand/90 text-white text-[10px] font-black uppercase tracking-wider disabled:opacity-50"
+                  >
+                    Aplicar
+                  </button>
+                  {hasAnyModifiedPrice && (
+                    <button
+                      type="button"
+                      onClick={handleResetAllPrices}
+                      title="Restaurar precios de catálogo"
+                      className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 text-amber-300"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
 
-              {/* Adjust Final Quote Total Directly */}
-              <div className="flex items-center gap-2 bg-slate-800 px-3 py-1.5 rounded-lg border border-slate-700">
-                <span className="text-[10px] font-black uppercase text-slate-300 whitespace-nowrap">
-                  Modificar Total ($):
-                </span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  placeholder={total.toFixed(2)}
-                  value={targetTotalInput}
-                  onChange={e => setTargetTotalInput(e.target.value)}
-                  className="w-24 bg-slate-950 border border-slate-600 rounded px-2 py-1 text-right font-mono font-black text-xs text-white"
-                />
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  disabled={items.length === 0}
-                  onClick={handleApplyTargetTotal}
-                  className="px-2.5 py-1 rounded bg-brand hover:bg-brand/90 text-white text-[10px] font-black uppercase tracking-wider disabled:opacity-50"
+                  onClick={handleNewBlankQuotation}
+                  className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-200 border border-slate-700"
                 >
-                  Aplicar
+                  Limpiar / Nueva
                 </button>
-                {hasAnyModifiedPrice && (
-                  <button
-                    type="button"
-                    onClick={handleResetAllPrices}
-                    title="Restaurar precios de catálogo"
-                    className="p-1.5 rounded bg-slate-700 hover:bg-slate-600 text-amber-300"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setShowLiveSheetMobile(!showLiveSheetMobile)}
+                  className="xl:hidden px-3 py-2 rounded-lg bg-brand text-white text-[10px] font-black uppercase tracking-wider"
+                >
+                  {showLiveSheetMobile ? 'Ver Editor' : 'Ver Vista PDF'}
+                </button>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleNewBlankQuotation}
-                className="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] font-black uppercase tracking-wider text-slate-200 border border-slate-700"
-              >
-                Limpiar / Nueva
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowLiveSheetMobile(!showLiveSheetMobile)}
-                className="xl:hidden px-3 py-2 rounded-lg bg-brand text-white text-[10px] font-black uppercase tracking-wider"
-              >
-                {showLiveSheetMobile ? 'Ver Editor' : 'Ver Vista PDF'}
-              </button>
-            </div>
+            {isAdmin && (
+              <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-amber-300">
+                    T.C. Interno (Solo Sistema · No sale en PDF):
+                  </span>
+                  <input
+                    type="number"
+                    min="0.01"
+                    step="0.01"
+                    value={exchangeRateInput}
+                    onChange={e => applyInternalExchangeRate(e.target.value, rateMode)}
+                    className="w-20 bg-slate-950 border border-amber-500/40 rounded px-2 py-1 text-right font-mono font-black text-xs text-amber-300"
+                  />
+                  <select
+                    value={rateMode}
+                    onChange={e => applyInternalExchangeRate(exchangeRateInput, e.target.value as InternalRateMode)}
+                    className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-[10px] font-bold text-slate-200"
+                  >
+                    <option value="proportional">Proporcional (× T.C. / {systemBaseRate})</option>
+                    <option value="inverse">Inverso (× {systemBaseRate} / T.C.)</option>
+                    <option value="direct">Multiplicar Directo (× T.C.)</option>
+                  </select>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {[6.96, 7.5, 8.5, 9.5, 10.5, 11.0].map(preset => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => applyInternalExchangeRate(preset.toFixed(2), rateMode)}
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border transition-colors ${
+                          Math.abs((parseFloat(exchangeRateInput) || 0) - preset) < 0.001
+                            ? 'bg-amber-500 text-slate-950 border-amber-400'
+                            : 'bg-slate-800 text-slate-300 border-slate-700 hover:border-slate-500'
+                        }`}
+                      >
+                        {preset.toFixed(2)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <span className="text-[10px] text-slate-400">
+                  Ajusta los precios solo para esta cotización sin cambiar el catálogo
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Saved Confirmation + Direct PDF & WhatsApp Bar */}

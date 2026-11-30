@@ -1280,7 +1280,11 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
   if (path === '/api/quotations' && method === 'POST') {
     const nextId = store.quotations.reduce((m, q) => Math.max(m, q.id), 0) + 1;
     const cust = store.customers.find(c => c.id === Number(body.customer_id));
-    const quoteNumber = body.quote_number || String(11000 + nextId);
+    const maxQuoteNum = store.quotations.reduce((m, q) => {
+      const n = parseInt(String(q.quote_number || q.id || '0'), 10);
+      return Number.isFinite(n) ? Math.max(m, n) : m;
+    }, 11504);
+    const quoteNumber = body.quote_number || String(maxQuoteNum + 1);
     const details = (body.items || []).map((item: any, idx: number) => {
       const prod = store.products.find(p => p.id === Number(item.id));
       return {
