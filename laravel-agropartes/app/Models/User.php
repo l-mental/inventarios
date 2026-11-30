@@ -22,6 +22,6 @@ class User extends Authenticatable
 
     public function isAdmin(): bool
     {
-        return $this->role_name === 'Admin';
+        return in_array($this->role_name, ['Admin', 'Admin2'], true);
     }
 }

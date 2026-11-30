@@ -19,6 +19,10 @@ class CustomerController extends Controller
 
     public function store(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden crear clientes'], 403);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'unique:customers,email'],
@@ -34,6 +38,10 @@ class CustomerController extends Controller
 
     public function update(Request $request, Customer $customer)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden editar clientes'], 403);
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'unique:customers,email,' . $customer->id],
@@ -72,6 +80,10 @@ class CustomerController extends Controller
 
     public function payCredit(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden registrar cobranzas'], 403);
+        }
+
         $validated = $request->validate([
             'sale_id' => ['required', 'integer', 'exists:sales,id'],
             'amount' => ['required', 'numeric', 'min:0.01'],

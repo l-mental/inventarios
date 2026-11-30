@@ -12,14 +12,24 @@ class RolesAndUsersSeeder extends Seeder
     public function run(): void
     {
         $adminRole = Role::firstOrCreate(['name' => 'Admin']);
+        $admin2Role = Role::firstOrCreate(['name' => 'Admin2']);
         $sellerRole = Role::firstOrCreate(['name' => 'Vendedor']);
 
         User::firstOrCreate(
             ['username' => 'admin'],
             [
                 'password' => Hash::make('admin123'),
-                'full_name' => 'Administrador Sistema',
+                'full_name' => 'Administrador Principal',
                 'role_id' => $adminRole->id,
+            ]
+        );
+
+        User::firstOrCreate(
+            ['username' => 'admin2'],
+            [
+                'password' => Hash::make('admin123'),
+                'full_name' => 'Administrador Secundario',
+                'role_id' => $admin2Role->id,
             ]
         );
 

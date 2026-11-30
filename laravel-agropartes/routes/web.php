@@ -29,6 +29,7 @@ Route::middleware('auth')->group(function () {
     Route::get('/', fn () => redirect()->route('dashboard'));
     Route::get('/dashboard', fn () => view('pages.dashboard', $viewProps()))->name('dashboard');
     Route::get('/pos', fn () => view('pages.pos', $viewProps()))->name('pos');
+    Route::get('/quotations', fn () => view('pages.quotations', $viewProps()))->name('quotations');
     Route::get('/products', fn () => view('pages.products', $viewProps()))->name('products');
     Route::get('/inventory', fn () => view('pages.inventory', $viewProps()))->name('inventory');
     Route::get('/sales', fn () => view('pages.sales', $viewProps()))->name('sales');
@@ -39,13 +40,14 @@ Route::middleware('auth')->group(function () {
     Route::get('/audit', fn () => view('pages.audit', $viewProps()))->name('audit');
     Route::get('/settings', fn () => view('pages.settings', $viewProps()))->name('settings');
 
-    // Endpoints JSON internos autenticados por sesión Laravel (sin problemas de CORS ni tokens)
+    // Endpoints JSON internos autenticados por sesión Laravel
     Route::prefix('api')->group(function () {
         Route::get('/auth/me', [AuthController::class, 'me']);
         Route::get('/stats', [DashboardController::class, 'stats']);
 
         Route::get('/products', [ProductController::class, 'index']);
         Route::post('/products', [ProductController::class, 'store']);
+        Route::post('/products/bulk-migrate', [ProductController::class, 'bulkMigrate']);
         Route::put('/products/{product}', [ProductController::class, 'update']);
         Route::delete('/products/{product}', [ProductController::class, 'destroy']);
 

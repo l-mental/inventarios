@@ -13,7 +13,7 @@ return new class extends Migration {
             $table->foreignId('customer_id')->nullable()->constrained('customers');
             $table->decimal('total', 12, 2);
             $table->string('status')->default('COMPLETED'); // COMPLETED, CANCELLED
-            $table->string('payment_method')->default('CASH'); // CASH, QR, MIXED, CREDIT
+            $table->string('payment_method')->default('CASH');
             $table->boolean('with_invoice')->default(true);
             $table->decimal('cash_amount', 12, 2)->default(0);
             $table->decimal('qr_amount', 12, 2)->default(0);
@@ -40,8 +40,24 @@ return new class extends Migration {
 
         Schema::create('quotations', function (Blueprint $table) {
             $table->id();
+            $table->string('quote_number')->nullable()->index();
             $table->foreignId('user_id')->constrained('users');
             $table->foreignId('customer_id')->nullable()->constrained('customers');
+            $table->string('customer_name')->nullable();
+            $table->string('customer_code')->nullable();
+            $table->string('customer_nit')->nullable();
+            $table->string('customer_phone')->nullable();
+            $table->string('customer_city')->nullable();
+            $table->string('customer_email')->nullable();
+            $table->string('tractor_model')->default('REPUESTOS');
+            $table->string('sale_condition')->default('Stock');
+            $table->string('validity_label')->default('7 días');
+            $table->text('observations')->nullable();
+            $table->decimal('exchange_rate', 10, 4)->default(6.96);
+            $table->string('currency_mode')->default('USD');
+            $table->decimal('subtotal', 12, 2)->default(0);
+            $table->decimal('discount_amount', 12, 2)->default(0);
+            $table->decimal('paid_amount', 12, 2)->default(0);
             $table->decimal('total', 12, 2);
             $table->date('valid_until')->nullable();
             $table->string('notes')->nullable();
@@ -53,7 +69,8 @@ return new class extends Migration {
             $table->id();
             $table->foreignId('quotation_id')->constrained('quotations')->cascadeOnDelete();
             $table->foreignId('product_id')->constrained('products');
-            $table->integer('quantity');
+            $table->string('product_code')->nullable();
+            $table->decimal('quantity', 12, 2)->default(1);
             $table->decimal('unit_price', 12, 2);
             $table->decimal('subtotal', 12, 2);
             $table->string('measurement_summary')->nullable();

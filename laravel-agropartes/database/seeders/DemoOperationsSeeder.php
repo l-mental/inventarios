@@ -24,20 +24,22 @@ class DemoOperationsSeeder extends Seeder
             return;
         }
 
-        // Settings
+        // Configuración oficial MONTAÑO TRACTOR (siempre en USD $)
         $settings = [
-            'company_name' => 'AgroPartes Tractores S.R.L.',
+            'company_name' => 'MONTAÑO TRACTOR PARTES Y SERVICIOS',
             'company_nit' => '1028495021',
-            'currency' => 'Bs',
-            'phone' => '77889900',
-            'address' => 'Av. Agrícola Km 4, Zona Talleres Maquinaria Pesada',
+            'currency' => 'USD',
+            'exchange_rate' => '6.96',
+            'phone' => '70748998 - 71438265',
+            'address' => 'AV. BLANCO GALINDO - KM6 URBANIZACIÓN SAUSALITO',
+            'company_website' => 'www.montanotractor.com',
             'tax_percentage' => '13',
         ];
         foreach ($settings as $key => $value) {
             SystemSetting::updateOrCreate(['key' => $key], ['value' => $value]);
         }
 
-        // Customers
+        // Clientes de referencia
         $customers = [
             ['name' => 'Estancia Agrícola El Porvenir', 'email' => 'compras@elporvenir.bo', 'phone' => '78945612', 'address' => 'Carretera al Norte Km 32', 'points' => 240],
             ['name' => 'Taller Mecánico Diesel & Agro', 'email' => 'taller.dieselagro@gmail.com', 'phone' => '71239845', 'address' => 'Av. Cristo Redentor Km 8', 'points' => 165],
@@ -49,14 +51,14 @@ class DemoOperationsSeeder extends Seeder
             Customer::firstOrCreate(['email' => $cust['email']], $cust);
         }
 
-        // Initial Sale
+        // Venta inicial de ejemplo en USD
         if (Sale::count() === 0) {
             $workshop = Customer::skip(1)->first();
-            $piston = Product::where('barcode', 'EM9532')->first();
-            $cojinete = Product::where('barcode', '4949')->first();
+            $p1 = Product::where('barcode', '5033')->first() ?? Product::first();
+            $p2 = Product::where('barcode', '4995')->first() ?? Product::skip(1)->first();
 
-            if ($piston && $cojinete) {
-                $total = round($piston->price * 2 + $cojinete->price, 2);
+            if ($p1 && $p2) {
+                $total = round($p1->price + $p2->price, 2);
                 $sale = Sale::create([
                     'user_id' => $admin->id,
                     'customer_id' => $workshop?->id,
@@ -69,69 +71,87 @@ class DemoOperationsSeeder extends Seeder
                 ]);
                 SaleDetail::create([
                     'sale_id' => $sale->id,
-                    'product_id' => $piston->id,
-                    'quantity' => 2,
-                    'unit_price' => $piston->price,
-                    'subtotal' => round($piston->price * 2, 2),
+                    'product_id' => $p1->id,
+                    'quantity' => 1,
+                    'unit_price' => $p1->price,
+                    'subtotal' => $p1->price,
                 ]);
                 SaleDetail::create([
                     'sale_id' => $sale->id,
-                    'product_id' => $cojinete->id,
+                    'product_id' => $p2->id,
                     'quantity' => 1,
-                    'unit_price' => $cojinete->price,
-                    'subtotal' => $cojinete->price,
+                    'unit_price' => $p2->price,
+                    'subtotal' => $p2->price,
                 ]);
             }
         }
 
-        // Demo Quotation
+        // Cotización demo histórica (#11001) para que las nuevas cotizaciones arranquen en 11505
         if (Quotation::count() === 0) {
             $firstCust = Customer::first();
-            $camisa = Product::where('barcode', '51-09415-000')->first();
-            $anilla = Product::where('barcode', '4948')->first();
-            if ($camisa && $anilla) {
-                $totalQ = round($camisa->price * 4 + $anilla->price * 4, 2);
+            $camisa = Product::where('barcode', '51-09415-000')->first() ?? Product::first();
+            $empaque = Product::where('barcode', '1017')->first() ?? Product::skip(1)->first();
+            if ($camisa && $empaque) {
+                $subtotalQ = round($camisa->price * 4 + $empaque->price * 2, 2);
                 $q = Quotation::create([
+                    'quote_number' => '11001',
                     'user_id' => $admin->id,
                     'customer_id' => $firstCust?->id,
-                    'total' => $totalQ,
+                    'customer_name' => $firstCust?->name ?? 'Estancia Agrícola El Porvenir',
+                    'customer_code' => $firstCust ? 'CLI-' . str_pad((string) $firstCust->id, 3, '0', STR_PAD_LEFT) : 'S/N',
+                    'customer_nit' => 'S/N',
+                    'customer_phone' => $firstCust?->phone ?? '78945612',
+                    'customer_city' => $firstCust?->address ?? 'SANTA CRUZ / BOLIVIA',
+                    'customer_email' => $firstCust?->email ?? 'compras@elporvenir.bo',
+                    'tractor_model' => 'FIAT / NEW HOLLAND',
+                    'sale_condition' => 'Stock',
+                    'validity_label' => '7 días',
+                    'observations' => 'Proforma overhaul motor tractor agrícola',
+                    'exchange_rate' => 6.96,
+                    'currency_mode' => 'USD',
+                    'subtotal' => $subtotalQ,
+                    'discount_amount' => 0,
+                    'paid_amount' => 0,
+                    'total' => $subtotalQ,
                     'valid_until' => now()->addDays(7)->toDateString(),
-                    'notes' => 'Proforma overhaul motor tractor Fiat / Perkins 1104',
+                    'notes' => 'Proforma inicial USD',
                     'status' => 'PENDING',
                 ]);
                 QuotationDetail::create([
                     'quotation_id' => $q->id,
                     'product_id' => $camisa->id,
+                    'product_code' => $camisa->barcode,
                     'quantity' => 4,
                     'unit_price' => $camisa->price,
                     'subtotal' => round($camisa->price * 4, 2),
                 ]);
                 QuotationDetail::create([
                     'quotation_id' => $q->id,
-                    'product_id' => $anilla->id,
-                    'quantity' => 4,
-                    'unit_price' => $anilla->price,
-                    'subtotal' => round($anilla->price * 4, 2),
+                    'product_id' => $empaque->id,
+                    'product_code' => $empaque->barcode,
+                    'quantity' => 2,
+                    'unit_price' => $empaque->price,
+                    'subtotal' => round($empaque->price * 2, 2),
                 ]);
             }
         }
 
-        // Expenses
+        // Gastos operativos iniciales (USD)
         if (Expense::count() === 0) {
             $today = now()->toDateString();
-            Expense::create(['user_id' => $admin->id, 'category' => 'Alquiler', 'description' => 'Alquiler tienda y almacén central de repuestos agrícolas', 'amount' => 2400.00, 'expense_date' => $today, 'payment_method' => 'QR']);
-            Expense::create(['user_id' => $admin->id, 'category' => 'Servicios Básicos', 'description' => 'Energía eléctrica e internet tienda principal', 'amount' => 380.00, 'expense_date' => $today, 'payment_method' => 'CASH']);
-            Expense::create(['user_id' => $admin->id, 'category' => 'Logística y Transporte', 'description' => 'Despacho y flete importación QTP / GB Ricambi', 'amount' => 420.00, 'expense_date' => $today, 'payment_method' => 'QR']);
+            Expense::create(['user_id' => $admin->id, 'category' => 'Alquiler', 'description' => 'Alquiler tienda y almacén central de repuestos agrícolas', 'amount' => 350.00, 'expense_date' => $today, 'payment_method' => 'CASH']);
+            Expense::create(['user_id' => $admin->id, 'category' => 'Servicios Básicos', 'description' => 'Energía eléctrica e internet sucursal Km 6', 'amount' => 65.00, 'expense_date' => $today, 'payment_method' => 'CASH']);
+            Expense::create(['user_id' => $admin->id, 'category' => 'Logística y Transporte', 'description' => 'Despacho y flete importación QTP / GB Ricambi', 'amount' => 85.00, 'expense_date' => $today, 'payment_method' => 'CASH']);
         }
 
-        // Open Cash Session
+        // Sesión de caja abierta inicial (USD)
         if (CashSession::count() === 0) {
             $session = CashSession::create([
                 'user_id' => $admin->id,
                 'opening_amount' => 500.00,
-                'extra_income' => 150.00,
+                'extra_income' => 50.00,
                 'extra_expense' => 0.00,
-                'notes' => 'Apertura de turno Sucursal Central',
+                'notes' => 'Apertura de turno Sucursal Central (USD)',
                 'status' => 'OPEN',
                 'opened_at' => now(),
             ]);
@@ -139,8 +159,8 @@ class DemoOperationsSeeder extends Seeder
                 'session_id' => $session->id,
                 'user_id' => $admin->id,
                 'type' => 'INCOME',
-                'amount' => 150.00,
-                'reason' => 'Fondo sencillo para caja mostrador',
+                'amount' => 50.00,
+                'reason' => 'Fondo sencillo para caja mostrador (USD)',
             ]);
         }
     }

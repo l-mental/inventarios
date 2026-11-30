@@ -267,13 +267,28 @@ class PosSaleController extends Controller
     public function quotations()
     {
         $list = Quotation::with(['user', 'customer', 'details.product'])
-            ->latest()
+            ->latest('id')
             ->get()
             ->map(fn ($q) => [
                 'id' => $q->id,
+                'quote_number' => $q->quote_number ?: (string) (11504 + $q->id),
                 'seller_name' => $q->user?->full_name ?? 'Vendedor',
                 'customer_id' => $q->customer_id,
-                'customer_name' => $q->customer?->name ?? 'Consumidor Final',
+                'customer_name' => $q->customer_name ?: ($q->customer?->name ?? 'CLIENTE GENERAL'),
+                'customer_code' => $q->customer_code ?: ($q->customer_id ? 'CLI-' . str_pad((string) $q->customer_id, 3, '0', STR_PAD_LEFT) : 'S/N'),
+                'customer_nit' => $q->customer_nit ?: 'S/N',
+                'customer_phone' => $q->customer_phone ?: ($q->customer?->phone ?? 'S/N'),
+                'customer_city' => $q->customer_city ?: ($q->customer?->address ?? 'SANTA CRUZ / BOLIVIA'),
+                'customer_email' => $q->customer_email ?: ($q->customer?->email ?? 'S/N'),
+                'tractor_model' => $q->tractor_model ?: 'REPUESTOS',
+                'sale_condition' => $q->sale_condition ?: 'Stock',
+                'validity_label' => $q->validity_label ?: '7 días',
+                'observations' => $q->observations ?: '',
+                'exchange_rate' => $q->exchange_rate ?: 6.96,
+                'currency_mode' => 'USD',
+                'subtotal' => $q->subtotal ?: $q->total,
+                'discount_amount' => $q->discount_amount ?? 0,
+                'paid_amount' => $q->paid_amount ?? 0,
                 'total' => $q->total,
                 'valid_until' => $q->valid_until,
                 'notes' => $q->notes,
@@ -281,7 +296,8 @@ class PosSaleController extends Controller
                 'created_at' => $q->created_at?->toIso8601String(),
                 'details' => $q->details->map(fn ($d) => [
                     'product_id' => $d->product_id,
-                    'product_name' => $d->product?->name ?? '',
+                    'product_code' => $d->product_code ?: ($d->product?->barcode ?? ''),
+                    'product_name' => $d->product?->name ?? ($d->measurement_summary ?: 'Repuesto'),
                     'quantity' => $d->quantity,
                     'unit_price' => $d->unit_price,
                     'subtotal' => $d->subtotal,
@@ -294,44 +310,106 @@ class PosSaleController extends Controller
     public function storeQuotation(Request $request)
     {
         $validated = $request->validate([
+            'quote_number' => ['nullable', 'string', 'max:40'],
             'customer_id' => ['nullable', 'integer', 'exists:customers,id'],
+            'customer_name' => ['nullable', 'string', 'max:255'],
+            'customer_code' => ['nullable', 'string', 'max:60'],
+            'customer_nit' => ['nullable', 'string', 'max:60'],
+            'customer_phone' => ['nullable', 'string', 'max:60'],
+            'customer_city' => ['nullable', 'string', 'max:255'],
+            'customer_email' => ['nullable', 'string', 'max:150'],
+            'tractor_model' => ['nullable', 'string', 'max:120'],
+            'sale_condition' => ['nullable', 'string', 'max:120'],
+            'validity_label' => ['nullable', 'string', 'max:60'],
+            'observations' => ['nullable', 'string'],
+            'exchange_rate' => ['nullable', 'numeric', 'min:0.01'],
+            'subtotal' => ['nullable', 'numeric', 'min:0'],
+            'discount_amount' => ['nullable', 'numeric', 'min:0'],
+            'paid_amount' => ['nullable', 'numeric', 'min:0'],
             'items' => ['required', 'array', 'min:1'],
+            'items.*.id' => ['required', 'integer', 'exists:products,id'],
+            'items.*.quantity' => ['required', 'numeric', 'min:0.01'],
+            'items.*.price' => ['required', 'numeric', 'min:0'],
+            'items.*.code' => ['nullable', 'string', 'max:100'],
+            'items.*.name' => ['nullable', 'string', 'max:255'],
             'total' => ['required', 'numeric', 'min:0'],
             'valid_until' => ['nullable', 'date'],
             'notes' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $quotation = DB::transaction(function () use ($validated) {
+        $user = Auth::user();
+        $quotation = DB::transaction(function () use ($validated, $user) {
+            // Numeración correlativa arrancando en 11505
+            $existingMax = 11504;
+            foreach (Quotation::pluck('quote_number') as $qn) {
+                if (is_numeric($qn)) {
+                    $existingMax = max($existingMax, (int) $qn);
+                }
+            }
+            $nextNumber = (string) ($existingMax + 1);
+            $requestedNum = trim((string) ($validated['quote_number'] ?? ''));
+            $finalQuoteNumber = $requestedNum !== '' ? $requestedNum : $nextNumber;
+
+            // T.C. interno editable solo por Admin/Admin2; para vendedores usa 6.96 fijo
+            $internalRate = $user->isAdmin() && isset($validated['exchange_rate'])
+                ? round((float) $validated['exchange_rate'], 4)
+                : 6.96;
+
             $q = Quotation::create([
-                'user_id' => Auth::id(),
+                'quote_number' => $finalQuoteNumber,
+                'user_id' => $user->id,
                 'customer_id' => $validated['customer_id'] ?? null,
-                'total' => (float) $validated['total'],
+                'customer_name' => $validated['customer_name'] ?? 'CLIENTE GENERAL',
+                'customer_code' => $validated['customer_code'] ?? 'S/N',
+                'customer_nit' => $validated['customer_nit'] ?? 'S/N',
+                'customer_phone' => $validated['customer_phone'] ?? 'S/N',
+                'customer_city' => $validated['customer_city'] ?? 'SANTA CRUZ / BOLIVIA',
+                'customer_email' => $validated['customer_email'] ?? 'S/N',
+                'tractor_model' => $validated['tractor_model'] ?? 'REPUESTOS',
+                'sale_condition' => $validated['sale_condition'] ?? 'Stock',
+                'validity_label' => $validated['validity_label'] ?? '7 días',
+                'observations' => $validated['observations'] ?? null,
+                'exchange_rate' => $internalRate,
+                'currency_mode' => 'USD',
+                'subtotal' => round((float) ($validated['subtotal'] ?? $validated['total']), 2),
+                'discount_amount' => round((float) ($validated['discount_amount'] ?? 0), 2),
+                'paid_amount' => round((float) ($validated['paid_amount'] ?? 0), 2),
+                'total' => round((float) $validated['total'], 2),
                 'valid_until' => $validated['valid_until'] ?? now()->addDays(7)->toDateString(),
-                'notes' => $validated['notes'] ?? 'Proforma válida por 7 días',
+                'notes' => $validated['notes'] ?? ('Cotización PDF N° ' . $finalQuoteNumber),
                 'status' => 'PENDING',
             ]);
 
             foreach ($validated['items'] as $item) {
-                $qty = (int) $item['quantity'];
-                $price = (float) $item['price'];
+                $qty = round((float) $item['quantity'], 2);
+                $price = round((float) $item['price'], 2);
                 QuotationDetail::create([
                     'quotation_id' => $q->id,
                     'product_id' => $item['id'],
+                    'product_code' => $item['code'] ?? null,
                     'quantity' => $qty,
                     'unit_price' => $price,
                     'subtotal' => round($qty * $price, 2),
+                    'measurement_summary' => $item['name'] ?? null,
                 ]);
             }
 
-            AuditLog::record(Auth::id(), 'CREATE', 'QUOTATION', $q->id, "Proforma #{$q->id} por {$q->total}");
+            AuditLog::record($user->id, 'CREATE', 'QUOTATION', $q->id, "Cotización N° {$finalQuoteNumber} (USD) por $ {$q->total}");
             return $q;
         });
 
-        return response()->json(['id' => $quotation->id, 'success' => true], 201);
+        return response()->json([
+            'id' => $quotation->id,
+            'quote_number' => $quotation->quote_number,
+            'success' => true,
+        ], 201);
     }
 
     public function convertQuotation(Quotation $quotation)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores'], 403);
+        }
         $quotation->update(['status' => 'CONVERTED']);
         return response()->json(['success' => true]);
     }

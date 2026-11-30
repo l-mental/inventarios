@@ -15,6 +15,10 @@ class Product extends Model
         'brand',
         'unit_type',
         'supplier_name',
+        'location_shelf',
+        'location_row',
+        'location_bin',
+        'location_side',
         'cost_price',
         'price',
         'stock',
@@ -38,7 +42,7 @@ class Product extends Model
         'active' => 'boolean',
     ];
 
-    protected $appends = ['stock_status'];
+    protected $appends = ['stock_status', 'location_code'];
 
     /**
      * Regla exacta: min_stock = 0 no genera alerta de stock bajo ni error.
@@ -52,5 +56,17 @@ class Product extends Model
             return 'bajo';
         }
         return 'normal';
+    }
+
+    public function getLocationCodeAttribute(): string
+    {
+        $parts = array_filter([
+            $this->location_shelf,
+            $this->location_row,
+            $this->location_bin,
+            $this->location_side,
+        ], fn ($v) => $v !== null && trim((string) $v) !== '');
+
+        return implode('-', $parts);
     }
 }

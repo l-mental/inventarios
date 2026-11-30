@@ -77,6 +77,10 @@ class CashRegisterController extends Controller
 
     public function open(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden abrir caja'], 403);
+        }
+
         if (CashSession::where('status', 'OPEN')->exists()) {
             return response()->json(['error' => 'Ya existe una caja abierta en curso.'], 400);
         }
@@ -89,7 +93,7 @@ class CashRegisterController extends Controller
         $session = CashSession::create([
             'user_id' => Auth::id(),
             'opening_amount' => (float) $validated['opening_amount'],
-            'notes' => $validated['notes'] ?? 'Apertura de turno',
+            'notes' => $validated['notes'] ?? 'Apertura de turno (USD)',
             'status' => 'OPEN',
             'opened_at' => now(),
         ]);
@@ -101,6 +105,10 @@ class CashRegisterController extends Controller
 
     public function movement(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden registrar movimientos de caja'], 403);
+        }
+
         $session = CashSession::where('status', 'OPEN')->latest('opened_at')->first();
         if (!$session) {
             return response()->json(['error' => 'No hay una caja abierta actualmente.'], 400);
@@ -133,6 +141,10 @@ class CashRegisterController extends Controller
 
     public function close(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden cerrar caja'], 403);
+        }
+
         $session = CashSession::where('status', 'OPEN')->latest('opened_at')->first();
         if (!$session) {
             return response()->json(['error' => 'No hay una caja abierta para cerrar.'], 400);

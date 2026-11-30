@@ -6,10 +6,18 @@ use Illuminate\Database\Eloquent\Model;
 
 class QuotationDetail extends Model
 {
-    protected $fillable = ['quotation_id', 'product_id', 'quantity', 'unit_price', 'subtotal', 'measurement_summary'];
+    protected $fillable = [
+        'quotation_id',
+        'product_id',
+        'product_code',
+        'quantity',
+        'unit_price',
+        'subtotal',
+        'measurement_summary',
+    ];
 
     protected $casts = [
-        'quantity' => 'integer',
+        'quantity' => 'float',
         'unit_price' => 'float',
         'subtotal' => 'float',
     ];

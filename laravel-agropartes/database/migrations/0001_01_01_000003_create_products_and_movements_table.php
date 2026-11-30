@@ -17,6 +17,10 @@ return new class extends Migration {
             $table->string('brand')->default('GENERAL');
             $table->string('unit_type')->default('UNIDAD');
             $table->string('supplier_name')->default('GENERAL');
+            $table->string('location_shelf')->nullable()->index(); // Estante
+            $table->string('location_row')->nullable();            // Fila
+            $table->string('location_bin')->nullable();            // Casillero
+            $table->string('location_side')->nullable();           // Lado
             $table->decimal('cost_price', 12, 2)->default(0);
             $table->decimal('price', 12, 2)->default(0);
             $table->integer('stock')->default(0);
