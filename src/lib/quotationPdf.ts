@@ -50,15 +50,15 @@ export type InternalRateMode = 'proportional' | 'inverse' | 'direct';
 export function computeRateAdjustedPrice(
   basePrice: number,
   rate: number,
-  mode: InternalRateMode = 'proportional',
+  mode: InternalRateMode = 'direct',
   baseRate: number = BASE_INTERNAL_EXCHANGE_RATE
 ): number {
   const safeBasePrice = Math.max(0, Number(basePrice || 0));
   const safeBaseRate = baseRate > 0 ? baseRate : BASE_INTERNAL_EXCHANGE_RATE;
   if (!Number.isFinite(rate) || rate <= 0) {
-    return Number(safeBasePrice.toFixed(2));
+    return Number((safeBasePrice * safeBaseRate).toFixed(2));
   }
-  let factor = 1;
+  let factor = rate;
   if (mode === 'proportional') {
     factor = rate / safeBaseRate;
   } else if (mode === 'inverse') {
@@ -167,7 +167,7 @@ function convertirEntero(n: number): string {
   return partes.join(' ').trim();
 }
 
-export function numeroALetrasDolares(amount: number): string {
+export function numeroALetrasBolivianos(amount: number): string {
   const safe = Math.max(0, Number(amount || 0));
   const entero = Math.floor(safe);
   const centavos = Math.round((safe - entero) * 100);
@@ -175,9 +175,11 @@ export function numeroALetrasDolares(amount: number): string {
   const centavosFinal = centavos === 100 ? 0 : centavos;
   const cc = String(centavosFinal).padStart(2, '0');
   const letras = enteroAjustado === 1 ? 'UN' : convertirEntero(enteroAjustado);
-  const moneda = enteroAjustado === 1 ? 'DOLAR AMERICANO' : 'DOLARES AMERICANOS';
+  const moneda = enteroAjustado === 1 ? 'BOLIVIANO' : 'BOLIVIANOS';
   return `${letras} ${cc}/100 ${moneda}`;
 }
+
+export const numeroALetrasDolares = numeroALetrasBolivianos;
 
 function drawFallbackTractorHeader(doc: jsPDF, x: number, y: number) {
   doc.setFont('helvetica', 'bold');
@@ -364,7 +366,7 @@ export function generateQuotationPdf(data: QuotationPdfPayload, assets?: CachedP
           },
         },
       ],
-      ['ITEM', 'CÓDIGO', 'CANTIDAD', 'DESCRIPCIÓN', 'PRECIO ($)', 'TOTAL USD'],
+      ['ITEM', 'CÓDIGO', 'CANTIDAD', 'DESCRIPCIÓN', 'PRECIO (Bs)', 'TOTAL Bs'],
     ],
     body: tableRows,
     theme: 'grid',
@@ -423,11 +425,11 @@ export function generateQuotationPdf(data: QuotationPdfPayload, assets?: CachedP
     bg: readonly [number, number, number];
     bold?: boolean;
   }[] = [
-    { label: 'SUBTOTAL $', value: data.subtotal.toFixed(2), bg: [232, 232, 232], bold: true },
-    { label: 'DESCUENTO $', value: data.discount.toFixed(2), bg: [224, 224, 224], bold: true },
-    { label: 'TOTAL USD', value: data.total.toFixed(2), bg: [204, 204, 204], bold: true },
-    { label: 'PAGADO $', value: data.paidAmount.toFixed(2), bg: [252, 240, 204], bold: true },
-    { label: 'SALDO $', value: data.balanceAmount.toFixed(2), bg: [207, 236, 244], bold: true },
+    { label: 'SUBTOTAL Bs', value: data.subtotal.toFixed(2), bg: [232, 232, 232], bold: true },
+    { label: 'DESCUENTO Bs', value: data.discount.toFixed(2), bg: [224, 224, 224], bold: true },
+    { label: 'TOTAL Bs', value: data.total.toFixed(2), bg: [204, 204, 204], bold: true },
+    { label: 'PAGADO Bs', value: data.paidAmount.toFixed(2), bg: [252, 240, 204], bold: true },
+    { label: 'SALDO Bs', value: data.balanceAmount.toFixed(2), bg: [207, 236, 244], bold: true },
   ];
 
   totalsRows.forEach((tr, i) => {
@@ -451,7 +453,7 @@ export function generateQuotationPdf(data: QuotationPdfPayload, assets?: CachedP
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.8);
   doc.setTextColor(20, 20, 20);
-  const sonText = `SON: ${numeroALetrasDolares(data.total)}`;
+  const sonText = `SON: ${numeroALetrasBolivianos(data.total)}`;
   const sonLines = doc.splitTextToSize(sonText, 110);
   doc.text(sonLines, marginX, leftMetaY);
 
@@ -591,7 +593,7 @@ export async function shareQuotationPdfViaWhatsApp(
         await navigator.share({
           files: [pdfFile],
           title: `Cotización N° ${data.quoteNumber}`,
-          text: `Cotización N° ${data.quoteNumber} - MONTAÑO TRACTOR PARTES Y SERVICIOS ($${data.total.toFixed(2)} USD)`,
+          text: `Cotización N° ${data.quoteNumber} - MONTAÑO TRACTOR PARTES Y SERVICIOS (Bs ${data.total.toFixed(2)})`,
         });
         return { mode: 'native_share', filename };
       } catch (err: any) {
@@ -614,7 +616,7 @@ export async function shareQuotationPdfViaWhatsApp(
   const cleanPhone = (phone || '').replace(/\D/g, '');
   const finalPhone = cleanPhone.length === 8 ? `591${cleanPhone}` : cleanPhone;
   const caption = encodeURIComponent(
-    `Estimado(a) ${data.customerName || 'Cliente'}, adjunto la Cotización N° ${data.quoteNumber} en formato PDF (Total: $${data.total.toFixed(2)} USD).`
+    `Estimado(a) ${data.customerName || 'Cliente'}, adjunto la Cotización N° ${data.quoteNumber} en formato PDF (Total: Bs ${data.total.toFixed(2)}).`
   );
   const waUrl = finalPhone ? `https://wa.me/${finalPhone}?text=${caption}` : `https://wa.me/?text=${caption}`;
   const waLink = document.createElement('a');

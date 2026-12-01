@@ -64,6 +64,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/quotations', [PosSaleController::class, 'quotations']);
         Route::post('/quotations', [PosSaleController::class, 'storeQuotation']);
         Route::post('/quotations/{quotation}/convert', [PosSaleController::class, 'convertQuotation']);
+        Route::delete('/quotations/{quotation}', [PosSaleController::class, 'destroyQuotation']);
 
         Route::get('/suppliers', [PurchaseController::class, 'suppliers']);
         Route::get('/purchases', [PurchaseController::class, 'index']);
@@ -71,6 +72,7 @@ Route::middleware('auth')->group(function () {
 
         Route::get('/customers', [CustomerController::class, 'index']);
         Route::post('/customers', [CustomerController::class, 'store']);
+        Route::post('/customers/bulk-migrate', [CustomerController::class, 'bulkMigrate']);
         Route::put('/customers/{customer}', [CustomerController::class, 'update']);
         Route::get('/credits', [CustomerController::class, 'credits']);
         Route::post('/credits/pay', [CustomerController::class, 'payCredit']);

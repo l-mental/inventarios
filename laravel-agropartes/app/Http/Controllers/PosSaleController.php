@@ -11,6 +11,7 @@ use App\Models\Quotation;
 use App\Models\QuotationDetail;
 use App\Models\Sale;
 use App\Models\SaleDetail;
+use App\Models\SystemSetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -86,6 +87,10 @@ class PosSaleController extends Controller
 
     public function store(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden registrar ventas directas'], 403);
+        }
+
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer', 'exists:products,id'],
@@ -285,7 +290,7 @@ class PosSaleController extends Controller
                 'validity_label' => $q->validity_label ?: '7 días',
                 'observations' => $q->observations ?: '',
                 'exchange_rate' => $q->exchange_rate ?: 6.96,
-                'currency_mode' => 'USD',
+                'currency_mode' => $q->currency_mode ?: 'BOB',
                 'subtotal' => $q->subtotal ?: $q->total,
                 'discount_amount' => $q->discount_amount ?? 0,
                 'paid_amount' => $q->paid_amount ?? 0,
@@ -323,6 +328,7 @@ class PosSaleController extends Controller
             'validity_label' => ['nullable', 'string', 'max:60'],
             'observations' => ['nullable', 'string'],
             'exchange_rate' => ['nullable', 'numeric', 'min:0.01'],
+            'currency_mode' => ['nullable', 'string', 'max:20'],
             'subtotal' => ['nullable', 'numeric', 'min:0'],
             'discount_amount' => ['nullable', 'numeric', 'min:0'],
             'paid_amount' => ['nullable', 'numeric', 'min:0'],
@@ -350,10 +356,14 @@ class PosSaleController extends Controller
             $requestedNum = trim((string) ($validated['quote_number'] ?? ''));
             $finalQuoteNumber = $requestedNum !== '' ? $requestedNum : $nextNumber;
 
-            // T.C. interno editable solo por Admin/Admin2; para vendedores usa 6.96 fijo
+            // T.C. interno editable solo por Admin/Admin2; para vendedores usa el T.C. base configurado
+            $defaultRate = (float) (SystemSetting::where('key', 'exchange_rate')->value('value') ?: 6.96);
+            if ($defaultRate <= 0) {
+                $defaultRate = 6.96;
+            }
             $internalRate = $user->isAdmin() && isset($validated['exchange_rate'])
                 ? round((float) $validated['exchange_rate'], 4)
-                : 6.96;
+                : $defaultRate;
 
             $q = Quotation::create([
                 'quote_number' => $finalQuoteNumber,
@@ -370,7 +380,7 @@ class PosSaleController extends Controller
                 'validity_label' => $validated['validity_label'] ?? '7 días',
                 'observations' => $validated['observations'] ?? null,
                 'exchange_rate' => $internalRate,
-                'currency_mode' => 'USD',
+                'currency_mode' => $validated['currency_mode'] ?? 'BOB',
                 'subtotal' => round((float) ($validated['subtotal'] ?? $validated['total']), 2),
                 'discount_amount' => round((float) ($validated['discount_amount'] ?? 0), 2),
                 'paid_amount' => round((float) ($validated['paid_amount'] ?? 0), 2),
@@ -394,7 +404,7 @@ class PosSaleController extends Controller
                 ]);
             }
 
-            AuditLog::record($user->id, 'CREATE', 'QUOTATION', $q->id, "Cotización N° {$finalQuoteNumber} (USD) por $ {$q->total}");
+            AuditLog::record($user->id, 'CREATE', 'QUOTATION', $q->id, "Cotización N° {$finalQuoteNumber} (Bs) por Bs {$q->total}");
             return $q;
         });
 
@@ -411,6 +421,18 @@ class PosSaleController extends Controller
             return response()->json(['error' => 'Acceso denegado: solo administradores'], 403);
         }
         $quotation->update(['status' => 'CONVERTED']);
+        return response()->json(['success' => true]);
+    }
+
+    public function destroyQuotation(Quotation $quotation)
+    {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores'], 403);
+        }
+        $qNum = $quotation->quote_number;
+        $id = $quotation->id;
+        $quotation->delete();
+        AuditLog::record(Auth::id(), 'DELETE', 'QUOTATION', $id, "Cotización eliminada N° {$qNum}");
         return response()->json(['success' => true]);
     }
 }

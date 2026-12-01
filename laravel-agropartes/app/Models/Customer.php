@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class Customer extends Model
 {
-    protected $fillable = ['name', 'email', 'phone', 'address', 'points', 'credit_balance'];
+    protected $fillable = ['name', 'ci_nit', 'ci_extra', 'email', 'phone', 'address', 'points', 'credit_balance', 'registered_at'];
 
     protected $casts = [
         'points' => 'integer',

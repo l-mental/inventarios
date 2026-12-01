@@ -25,9 +25,12 @@ class CustomerController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'ci_nit' => ['nullable', 'string', 'max:60'],
+            'ci_extra' => ['nullable', 'string', 'max:60'],
             'email' => ['nullable', 'email', 'unique:customers,email'],
             'phone' => ['nullable', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:255'],
+            'registered_at' => ['nullable', 'string', 'max:30'],
         ]);
 
         $customer = Customer::create($validated);
@@ -44,15 +47,116 @@ class CustomerController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'ci_nit' => ['nullable', 'string', 'max:60'],
+            'ci_extra' => ['nullable', 'string', 'max:60'],
             'email' => ['nullable', 'email', 'unique:customers,email,' . $customer->id],
             'phone' => ['nullable', 'string', 'max:50'],
             'address' => ['nullable', 'string', 'max:255'],
+            'registered_at' => ['nullable', 'string', 'max:30'],
         ]);
 
         $customer->update($validated);
         AuditLog::record(Auth::id(), 'UPDATE', 'CUSTOMER', $customer->id, "Cliente actualizado: {$customer->name}");
 
         return response()->json(['success' => true, 'customer' => $customer]);
+    }
+
+    public function bulkMigrate(Request $request)
+    {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden importar clientes'], 403);
+        }
+
+        $items = $request->input('items', []);
+        if (!is_array($items) || count($items) === 0) {
+            return response()->json(['error' => 'No se recibieron clientes válidos para importar.'], 422);
+        }
+
+        $mode = $request->input('mode', 'upsert');
+        $clearFirst = $request->boolean('clearFirst');
+        $inserted = 0;
+        $updated = 0;
+        $skipped = 0;
+
+        DB::transaction(function () use ($items, $mode, $clearFirst, &$inserted, &$updated, &$skipped) {
+            if ($clearFirst && $mode === 'replace_all') {
+                Customer::whereNotIn('id', function ($q) {
+                    $q->select('customer_id')->from('sales')->whereNotNull('customer_id');
+                })->whereNotIn('id', function ($q) {
+                    $q->select('customer_id')->from('quotations')->whereNotNull('customer_id');
+                })->delete();
+            }
+
+            foreach ($items as $item) {
+                $name = trim((string) ($item['name'] ?? ''));
+                if ($name === '') {
+                    $skipped++;
+                    continue;
+                }
+
+                $ciNit = trim((string) ($item['ci_nit'] ?? ''));
+                $ciExtra = trim((string) ($item['ci_extra'] ?? ''));
+                $phone = trim((string) ($item['phone'] ?? ''));
+                $address = trim((string) ($item['address'] ?? ''));
+                $email = trim((string) ($item['email'] ?? ''));
+                $registeredAt = trim((string) ($item['registered_at'] ?? ''));
+
+                $existing = null;
+                if ($ciNit !== '') {
+                    $existing = Customer::where('ci_nit', $ciNit)->first();
+                }
+                if (!$existing) {
+                    $query = Customer::whereRaw('UPPER(TRIM(name)) = ?', [mb_strtoupper($name)]);
+                    if ($phone !== '') {
+                        $query->where('phone', $phone);
+                    }
+                    $existing = $query->first();
+                }
+
+                if ($existing) {
+                    if ($mode === 'insert_only') {
+                        $skipped++;
+                        continue;
+                    }
+                    $existing->update([
+                        'name' => $name,
+                        'ci_nit' => $ciNit !== '' ? $ciNit : $existing->ci_nit,
+                        'ci_extra' => $ciExtra !== '' ? $ciExtra : $existing->ci_extra,
+                        'phone' => $phone !== '' ? $phone : $existing->phone,
+                        'address' => $address !== '' ? $address : $existing->address,
+                        'email' => $email !== '' ? $email : $existing->email,
+                        'registered_at' => $registeredAt !== '' ? $registeredAt : $existing->registered_at,
+                    ]);
+                    $updated++;
+                } else {
+                    Customer::create([
+                        'name' => $name,
+                        'ci_nit' => $ciNit !== '' ? $ciNit : null,
+                        'ci_extra' => $ciExtra !== '' ? $ciExtra : null,
+                        'phone' => $phone !== '' ? $phone : null,
+                        'address' => $address !== '' ? $address : null,
+                        'email' => $email !== '' ? $email : null,
+                        'registered_at' => $registeredAt !== '' ? $registeredAt : now()->format('Y-m-d'),
+                    ]);
+                    $inserted++;
+                }
+            }
+
+            AuditLog::record(
+                Auth::id(),
+                'BULK_IMPORT',
+                'CUSTOMER',
+                null,
+                "Importación masiva de clientes: {$inserted} nuevos, {$updated} actualizados, {$skipped} omitidos"
+            );
+        });
+
+        return response()->json([
+            'success' => true,
+            'inserted' => $inserted,
+            'updated' => $updated,
+            'skipped' => $skipped,
+        ]);
     }
 
     public function credits()

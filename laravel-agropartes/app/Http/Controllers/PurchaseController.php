@@ -42,6 +42,10 @@ class PurchaseController extends Controller
 
     public function store(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden registrar compras'], 403);
+        }
+
         $validated = $request->validate([
             'supplier_id' => ['required', 'integer', 'exists:suppliers,id'],
             'warehouse' => ['required', 'string'],

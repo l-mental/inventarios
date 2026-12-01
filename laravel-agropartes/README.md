@@ -50,7 +50,8 @@ Abre en tu navegador: **http://127.0.0.1:8000**
 
 ## Novedades del Rediseño
 - **Catálogo de 4,220 Repuestos + Ubicaciones:** Incluye `Estante`, `Fila`, `Casillero` y `Lado`, paginación rápida (50/100/200), exportación a Excel (`.xlsx`) y **Migración Masiva desde Excel/CSV** (`POST /api/products/bulk-migrate`).
-- **Precios Siempre en USD ($):** Toda la interfaz y las cotizaciones operan en Dólares Americanos sin mostrar Bolivianos (`Bs`).
-- **POS Mostrador & Ventana Cotizaciones PDF (`/pos` y `/quotations`):** Formato oficial **MONTAÑO TRACTOR PARTES Y SERVICIOS** con numeración correlativa desde **N° 11505**, edición directa de precios por ítem o por Total ($), descarga PDF, impresión y envío por WhatsApp.
-- **T.C. Interno Exclusivo Admin/Admin2:** Permite escalar o recalcular los precios únicamente dentro de la cotización activa sin modificar el catálogo global y **sin imprimirse jamás en el PDF**.
+- **Catálogo en USD ($) y Cotizaciones PDF en Bolivianos (Bs):** El inventario mantiene precios base en Dólares Americanos y las cotizaciones/PDF se calculan automáticamente en Bolivianos (`Bs`) con el tipo de cambio interno elegido.
+- **POS Mostrador & Ventana Cotizaciones PDF (`/pos` y `/quotations`):** Formato oficial **MONTAÑO TRACTOR PARTES Y SERVICIOS** con numeración correlativa desde **N° 11505**, edición directa de precios en `Bs` por ítem o por Total (`Bs`), descarga PDF, impresión y envío por WhatsApp.
+- **T.C. Interno Exclusivo Admin/Admin2:** Permite elegir el tipo de cambio de trabajo (`USD × T.C. = Bs`) únicamente dentro de la cotización activa sin modificar el catálogo global y **sin imprimirse jamás en el PDF**.
+- **Directorio de Clientes + Importación Masiva Excel:** Soporta `N.º`, `Nombre / Razón social`, `CI (campo principal)`, `Teléfono`, `CI (campo adicional)`, `Ubicación` y fechas (`POST /api/customers/bulk-migrate`), con autocompletado de `NIT/C.I.` en las Cotizaciones PDF.
 - **Control de Roles Estricto:** Solo `Admin` y `Admin2` pueden modificar catálogo, ubicaciones, usuarios, configuración, clientes y caja; `Vendedor` trabaja en modo cotización y consulta.

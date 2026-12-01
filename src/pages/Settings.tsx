@@ -432,8 +432,8 @@ export default function Settings() {
         <div className="md:col-span-2 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h4 className="font-bold text-slate-900 dark:text-white text-sm">AgroPartes Tractores · Laravel 11 + Migraciones + 91 Repuestos</h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Incluye modelos Eloquent, controladores REST/Web, seeders, Blade views y guía README.md.</p>
+              <h4 className="font-bold text-slate-900 dark:text-white text-sm">MONTAÑO TRACTOR · Laravel 11 + Migraciones + 4,220 Repuestos + PDF (Bs)</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Incluye modelos Eloquent, 3 roles (Admin, Admin2, Vendedor), ubicaciones de almacén, migración Excel y cotizaciones PDF en Bolivianos.</p>
             </div>
             <button
               type="button"

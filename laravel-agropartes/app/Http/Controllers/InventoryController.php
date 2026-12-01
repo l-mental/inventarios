@@ -66,6 +66,10 @@ class InventoryController extends Controller
 
     public function transfer(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden realizar traspasos'], 403);
+        }
+
         $validated = $request->validate([
             'product_id' => ['required', 'integer', 'exists:products,id'],
             'from_branch' => ['required', 'string'],

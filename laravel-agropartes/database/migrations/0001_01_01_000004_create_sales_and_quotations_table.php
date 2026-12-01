@@ -54,7 +54,7 @@ return new class extends Migration {
             $table->string('validity_label')->default('7 días');
             $table->text('observations')->nullable();
             $table->decimal('exchange_rate', 10, 4)->default(6.96);
-            $table->string('currency_mode')->default('USD');
+            $table->string('currency_mode')->default('BOB');
             $table->decimal('subtotal', 12, 2)->default(0);
             $table->decimal('discount_amount', 12, 2)->default(0);
             $table->decimal('paid_amount', 12, 2)->default(0);

@@ -109,6 +109,10 @@ class FinanceController extends Controller
 
     public function storeExpense(Request $request)
     {
+        if (!Auth::user()->isAdmin()) {
+            return response()->json(['error' => 'Acceso denegado: solo administradores pueden registrar gastos'], 403);
+        }
+
         $validated = $request->validate([
             'category' => ['required', 'string'],
             'description' => ['required', 'string'],

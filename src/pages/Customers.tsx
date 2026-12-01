@@ -3,20 +3,25 @@ import { useAuth } from '../context/AuthContext';
 import { useSettings } from '../context/SettingsContext';
 import { useApi } from '../hooks/useApi';
 import { Customer, CreditSale, isAdminRole } from '../types';
-import { 
-  Plus, 
-  Edit2, 
-  User, 
-  Search, 
-  X, 
-  Save, 
-  Phone, 
-  Mail, 
-  MapPin, 
-  Award, 
-  MessageCircle, 
+import CustomerExcelModal from '../components/CustomerExcelModal';
+import * as XLSX from 'xlsx';
+import {
+  Plus,
+  Edit2,
+  User,
+  Search,
+  X,
+  Save,
+  Phone,
+  Mail,
+  MapPin,
+  Award,
+  MessageCircle,
   DollarSign,
-  CheckCircle2
+  CheckCircle2,
+  FileSpreadsheet,
+  Download,
+  CreditCard,
 } from 'lucide-react';
 
 export default function Customers() {
@@ -24,7 +29,10 @@ export default function Customers() {
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [credits, setCredits] = useState<CreditSale[]>([]);
   const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 48;
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<Partial<Customer> | null>(null);
   const [payingCreditCustomer, setPayingCreditCustomer] = useState<Customer | null>(null);
   const [payAmount, setPayAmount] = useState('');
@@ -114,39 +122,95 @@ export default function Customers() {
     }
   };
 
-  const filteredCustomers = customers.filter(c => 
-    c.name.toLowerCase().includes(search.toLowerCase()) || 
-    c.email?.toLowerCase().includes(search.toLowerCase()) ||
-    c.phone?.toLowerCase().includes(search.toLowerCase())
-  );
+  const handleExportExcel = () => {
+    const rows = customers.map((c, idx) => ({
+      'N.º': idx + 1,
+      'Nombre / Razón social': c.name,
+      'CI (campo principal)': c.ci_nit || 'N/A',
+      'Teléfono': c.phone || '',
+      'CI (campo adicional)': c.ci_extra || c.ci_nit || 'N/A',
+      'Ubicación': c.address || '',
+      'Fecha de registro': (c.registered_at || c.created_at || '').slice(0, 10),
+      'Fecha de actualización': (c.updated_at || c.created_at || '').slice(0, 10),
+    }));
+    const ws = XLSX.utils.json_to_sheet(rows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Clientes');
+    XLSX.writeFile(wb, `Clientes_Montano_${new Date().toISOString().split('T')[0]}.xlsx`);
+  };
+
+  const filteredCustomers = customers.filter(c => {
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      c.name.toLowerCase().includes(q) ||
+      (c.ci_nit && c.ci_nit.toLowerCase().includes(q)) ||
+      (c.ci_extra && c.ci_extra.toLowerCase().includes(q)) ||
+      (c.email && c.email.toLowerCase().includes(q)) ||
+      (c.phone && c.phone.toLowerCase().includes(q)) ||
+      (c.address && c.address.toLowerCase().includes(q))
+    );
+  });
+
+  useEffect(() => {
+    setPage(1);
+  }, [search]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredCustomers.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedCustomers = filteredCustomers.slice((safePage - 1) * pageSize, safePage * pageSize);
 
   return (
     <div className="space-y-6">
       {/* Header Section */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2 text-[9px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2 px-1">
-            Dashboard · CRM · Fidelización y Cuentas por Cobrar
+            Dashboard · CRM · Directorio de Clientes y Talleres ({customers.length.toLocaleString()})
           </div>
           <div className="flex items-center gap-4">
             <div className="p-3 bg-brand text-white rounded shadow-lg shadow-brand/20">
               <User className="w-6 h-6" />
             </div>
             <div>
-              <h2 className="text-3xl font-display font-black text-slate-900 dark:text-white tracking-tighter uppercase italic leading-none">Base Clientes y Fidelidad</h2>
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">Puntos Acumulados, Niveles VIP y Control de Créditos</p>
+              <h2 className="text-3xl font-display font-black text-slate-900 dark:text-white tracking-tighter uppercase italic leading-none">
+                Base Clientes y Fidelidad
+              </h2>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-widest mt-1">
+                Razón Social, CI/NIT, Ubicación, Teléfonos WhatsApp e Importación Excel
+              </p>
             </div>
           </div>
         </div>
-        {isAdmin && (
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
-            onClick={() => { setEditingCustomer({}); setIsModalOpen(true); }}
-            className="bg-brand hover:bg-brand/90 text-white px-8 py-4 rounded font-display font-black uppercase tracking-[0.2em] text-[10px] shadow-xl shadow-brand/20 transition-all active:scale-95 flex items-center gap-2 border-b-4 border-brand-muted italic"
+            type="button"
+            onClick={handleExportExcel}
+            className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-3 rounded font-display font-bold uppercase tracking-wider text-[10px] transition-all flex items-center gap-2"
           >
-            <Plus className="w-4 h-4" />
-            Vincular Cliente
+            <Download className="w-4 h-4" />
+            Exportar Excel
           </button>
-        )}
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(true)}
+                className="bg-slate-900 dark:bg-slate-800 hover:bg-slate-800 text-white px-5 py-3 rounded font-display font-bold uppercase tracking-wider text-[10px] transition-all flex items-center gap-2 border border-slate-700"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-emerald-400" />
+                Importar Excel
+              </button>
+              <button
+                onClick={() => { setEditingCustomer({}); setIsModalOpen(true); }}
+                className="bg-brand hover:bg-brand/90 text-white px-6 py-3 rounded font-display font-black uppercase tracking-[0.15em] text-[10px] shadow-xl shadow-brand/20 transition-all active:scale-95 flex items-center gap-2 border-b-4 border-brand-muted italic"
+              >
+                <Plus className="w-4 h-4" />
+                Vincular Cliente
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {statusMsg && (
@@ -157,21 +221,25 @@ export default function Customers() {
       )}
 
       {/* Search Section */}
-      <div className="bg-brand/5 dark:bg-slate-900/40 rounded border border-brand/20 dark:border-slate-800 shadow-xl overflow-hidden p-6">
-        <div className="relative max-w-xl">
+      <div className="bg-brand/5 dark:bg-slate-900/40 rounded border border-brand/20 dark:border-slate-800 shadow-xl overflow-hidden p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="relative flex-1 max-w-xl">
           <Search className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-brand/40" />
           <input
             type="text"
-            placeholder="BUSCAR CLIENTE POR NOMBRE, TELÉFONO O CORREO..."
+            placeholder="BUSCAR POR NOMBRE, CI/NIT, TELÉFONO O UBICACIÓN..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-11 pr-4 py-3.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-[11px] font-black uppercase tracking-widest placeholder:text-slate-400 outline-none focus:ring-4 focus:ring-brand/10 transition-all"
+            className="w-full pl-11 pr-4 py-3 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded text-[11px] font-black uppercase tracking-widest placeholder:text-slate-400 outline-none focus:ring-4 focus:ring-brand/10 transition-all"
           />
+        </div>
+        <div className="text-xs font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+          Mostrando <strong className="text-slate-900 dark:text-white">{paginatedCustomers.length}</strong> de{' '}
+          <strong className="text-slate-900 dark:text-white">{filteredCustomers.length.toLocaleString()}</strong> clientes
         </div>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filteredCustomers.map((c) => {
+        {paginatedCustomers.map((c) => {
           const tier = getLoyaltyTier(c.points || 0);
           const hasDebt = (c.credit_balance || 0) > 0;
           const cleanPhone = (c.phone || '').replace(/\D/g, '');
@@ -181,15 +249,15 @@ export default function Customers() {
             <div key={c.id} className="bg-white dark:bg-slate-900 p-6 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm hover:shadow-md transition-all flex flex-col justify-between">
               <div>
                 <div className="flex items-start justify-between gap-3 mb-4">
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-12 h-12 bg-brand/10 dark:bg-brand/20 rounded-xl flex items-center justify-center text-brand font-display font-black text-lg">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="w-12 h-12 bg-brand/10 dark:bg-brand/20 rounded-xl flex items-center justify-center text-brand font-display font-black text-lg shrink-0">
                       {c.name.charAt(0)}
                     </div>
-                    <div>
-                      <h4 className="font-bold text-slate-900 dark:text-white leading-tight">{c.name}</h4>
+                    <div className="min-w-0">
+                      <h4 className="font-bold text-slate-900 dark:text-white leading-tight truncate">{c.name}</h4>
                       <div className="flex items-center gap-1.5 text-xs mt-0.5">
-                        <Award className={`w-3.5 h-3.5 ${tier.color}`} />
-                        <span className={`font-black text-[10px] uppercase tracking-wider ${tier.color}`}>
+                        <Award className={`w-3.5 h-3.5 shrink-0 ${tier.color}`} />
+                        <span className={`font-black text-[10px] uppercase tracking-wider truncate ${tier.color}`}>
                           {tier.label} · {c.points || 0} pts
                         </span>
                       </div>
@@ -199,8 +267,11 @@ export default function Customers() {
 
                 <div className="space-y-2 mb-5 text-xs text-slate-500 dark:text-slate-400">
                   <div className="flex items-center gap-2">
-                    <Mail className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{c.email || 'Sin correo electrónico'}</span>
+                    <CreditCard className="w-3.5 h-3.5 shrink-0" />
+                    <span className="font-mono">
+                      CI/NIT: {c.ci_nit || 'S/N'}
+                      {c.ci_extra && c.ci_extra !== c.ci_nit ? ` · Adic: ${c.ci_extra}` : ''}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
                     <Phone className="w-3.5 h-3.5 shrink-0" />
@@ -208,8 +279,14 @@ export default function Customers() {
                   </div>
                   <div className="flex items-center gap-2">
                     <MapPin className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{c.address || 'Sin dirección'}</span>
+                    <span className="truncate">{c.address || 'Sin ubicación'}</span>
                   </div>
+                  {c.email && (
+                    <div className="flex items-center gap-2">
+                      <Mail className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{c.email}</span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -234,7 +311,7 @@ export default function Customers() {
                   )}
                   {waPhone && (
                     <a
-                      href={`https://wa.me/${waPhone}?text=${encodeURIComponent(`Hola ${c.name}, le saludamos de AgroPartes Tractores S.R.L. Tienes ${c.points || 0} puntos acumulados en tu cuenta.`)}`}
+                      href={`https://wa.me/${waPhone}?text=${encodeURIComponent(`Hola ${c.name}, le saludamos de MONTAÑO TRACTOR PARTES Y SERVICIOS.`)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="p-2 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 rounded-lg transition-all"
@@ -244,7 +321,7 @@ export default function Customers() {
                     </a>
                   )}
                   {isAdmin && (
-                    <button 
+                    <button
                       onClick={() => { setEditingCustomer(c); setIsModalOpen(true); }}
                       className="p-2 text-slate-400 hover:text-brand hover:bg-brand/10 rounded-lg transition-all"
                       title="Editar Cliente"
@@ -258,6 +335,42 @@ export default function Customers() {
           );
         })}
       </div>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 text-xs">
+          <span className="text-slate-500 font-semibold tabular-nums">
+            Página {safePage} de {totalPages}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage(p => Math.max(1, p - 1))}
+              className="px-3.5 py-2 border border-slate-200 dark:border-slate-700 rounded-lg font-bold disabled:opacity-40"
+            >
+              Anterior
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+              className="px-3.5 py-2 border border-slate-200 dark:border-slate-700 rounded-lg font-bold disabled:opacity-40"
+            >
+              Siguiente
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Importar Excel de Clientes */}
+      <CustomerExcelModal
+        isOpen={showImportModal}
+        onClose={() => setShowImportModal(false)}
+        onCompleted={(summary) => {
+          setStatusMsg({ type: 'success', text: summary });
+          fetchData();
+        }}
+      />
 
       {/* Modal Abono de Crédito */}
       {payingCreditCustomer && (
@@ -329,7 +442,7 @@ export default function Customers() {
             </div>
             <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4 custom-scrollbar">
               <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Nombre Completo</label>
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Nombre / Razón social *</label>
                 <input
                   type="text"
                   required
@@ -338,30 +451,55 @@ export default function Customers() {
                   className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-slate-900 dark:text-white"
                 />
               </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Email</label>
-                <input
-                  type="email"
-                  value={editingCustomer?.email || ''}
-                  onChange={e => setEditingCustomer({ ...editingCustomer, email: e.target.value })}
-                  className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-slate-900 dark:text-white"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">CI / NIT (principal)</label>
+                  <input
+                    type="text"
+                    value={editingCustomer?.ci_nit || ''}
+                    onChange={e => setEditingCustomer({ ...editingCustomer, ci_nit: e.target.value })}
+                    placeholder="Ej. 7407178"
+                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">CI (adicional)</label>
+                  <input
+                    type="text"
+                    value={editingCustomer?.ci_extra || ''}
+                    onChange={e => setEditingCustomer({ ...editingCustomer, ci_extra: e.target.value })}
+                    placeholder="Opcional"
+                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Teléfono / WhatsApp</label>
+                  <input
+                    type="text"
+                    value={editingCustomer?.phone || ''}
+                    onChange={e => setEditingCustomer({ ...editingCustomer, phone: e.target.value })}
+                    placeholder="Ej. +591 77999304"
+                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none font-mono text-slate-900 dark:text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Correo electrónico</label>
+                  <input
+                    type="email"
+                    value={editingCustomer?.email || ''}
+                    onChange={e => setEditingCustomer({ ...editingCustomer, email: e.target.value })}
+                    className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-slate-900 dark:text-white"
+                  />
+                </div>
               </div>
               <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Teléfono (Para envío de tickets por WhatsApp)</label>
-                <input
-                  type="text"
-                  value={editingCustomer?.phone || ''}
-                  onChange={e => setEditingCustomer({ ...editingCustomer, phone: e.target.value })}
-                  placeholder="Ej. 78945612"
-                  className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none text-slate-900 dark:text-white"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Dirección</label>
+                <label className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Ubicación / Dirección</label>
                 <textarea
                   value={editingCustomer?.address || ''}
                   onChange={e => setEditingCustomer({ ...editingCustomer, address: e.target.value })}
+                  placeholder="Ej. POTOSI - UYUNI / SAN BENITO - CBBA"
                   className="w-full px-4 py-2.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl outline-none h-20 resize-none text-slate-900 dark:text-white"
                 />
               </div>

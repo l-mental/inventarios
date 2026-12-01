@@ -5,35 +5,48 @@
 <div x-data="quotationsPage()" x-init="load()" class="space-y-5">
     <!-- Header -->
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-            <h2 class="text-2xl font-black uppercase italic tracking-tight">Ventana de Cotizaciones PDF</h2>
-            <p class="text-xs text-slate-500">Emisión oficial Montaño Tractor en Dólares ($ USD), correlativo desde N° 11505, edición de precios y envío WhatsApp.</p>
+        <div class="space-y-1">
+            <h1 class="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+                Cotizaciones Oficiales PDF
+            </h1>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+                Catálogo en USD ($) <span aria-hidden="true">·</span> Proformas emitidas en Bolivianos (Bs) desde N° 11505
+                <span aria-hidden="true">·</span> Tipo de cambio interno oculto en PDF
+            </p>
         </div>
-        <div class="flex gap-2 text-xs font-black uppercase">
-            <button @click="tab = 'new'" :class="tab === 'new' ? 'bg-brand text-white shadow' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'" class="px-4 py-2.5 rounded-xl">
-                Nueva Cotización
+        <div class="inline-flex p-1 bg-slate-200/70 dark:bg-slate-800 rounded-xl text-xs font-semibold">
+            <button type="button" @click="tab = 'new'"
+                    :class="tab === 'new' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'"
+                    class="px-4 py-2 rounded-lg transition whitespace-nowrap">
+                Nueva cotización
             </button>
-            <button @click="tab = 'saved'" :class="tab === 'saved' ? 'bg-slate-950 text-white shadow' : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800'" class="px-4 py-2.5 rounded-xl">
-                Guardadas (<span x-text="savedQuotes.length"></span>)
+            <button type="button" @click="tab = 'saved'"
+                    :class="tab === 'saved' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-600 dark:text-slate-400'"
+                    class="px-4 py-2 rounded-lg transition whitespace-nowrap">
+                Historial (<span class="font-mono tabular-nums" x-text="savedQuotes.length"></span>)
             </button>
         </div>
     </div>
 
-    <div x-show="banner" x-cloak class="p-3 bg-emerald-50 border border-emerald-300 text-emerald-700 rounded-xl text-xs font-bold" x-text="banner"></div>
+    <div x-show="banner" x-cloak class="p-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 rounded-xl text-xs font-semibold flex items-center justify-between">
+        <span x-text="banner"></span>
+        <button type="button" @click="banner = ''" class="text-xs font-bold opacity-70 hover:opacity-100">Cerrar</button>
+    </div>
 
     <!-- TAB: NUEVA COTIZACIÓN -->
-    <div x-show="tab === 'new'" class="grid grid-cols-1 xl:grid-cols-12 gap-5">
-        <!-- Izquierda: Datos + Buscador + T.C. Interno -->
-        <div class="xl:col-span-5 space-y-4 text-xs">
+    <div x-show="tab === 'new'" class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        <!-- Columna Izquierda: Formulario + T.C. + Buscador + Ítems -->
+        <div class="xl:col-span-6 space-y-4 text-xs">
             <!-- Datos Cliente y Documento -->
-            <div class="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-3">
+            <div class="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
                 <div class="flex items-center justify-between">
-                    <h3 class="font-black uppercase text-xs text-brand">Datos de Cotización</h3>
-                    <span class="px-2.5 py-1 rounded-lg bg-slate-950 text-white font-mono font-black text-[11px]">N° <span x-text="form.quoteNumber"></span></span>
+                    <h2 class="font-bold text-sm text-slate-900 dark:text-white">Datos del cliente y documento</h2>
+                    <span class="font-mono font-bold text-brand tabular-nums">N° <span x-text="form.quoteNumber"></span></span>
                 </div>
 
-                <select x-model="selectedCustomerId" @change="applyCustomer()" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-bold">
-                    <option value="">-- Seleccionar Cliente Guardado o Llenar Manual --</option>
+                <select x-model="selectedCustomerId" @change="applyCustomer()"
+                        class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium">
+                    <option value="">-- Seleccionar cliente guardado o llenar manual --</option>
                     <template x-for="c in customers" :key="c.id">
                         <option :value="c.id" x-text="`${c.name}${c.phone ? ' (' + c.phone + ')' : ''}`"></option>
                     </template>
@@ -41,138 +54,150 @@
 
                 <div class="grid grid-cols-2 gap-2.5">
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">N° Cotización</label>
-                        <input type="text" x-model="form.quoteNumber" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-mono font-black">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">N° Cotización</label>
+                        <input type="text" x-model="form.quoteNumber" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Validez</label>
-                        <input type="text" x-model="form.validityLabel" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-bold">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Tiempo de validez</label>
+                        <input type="text" x-model="form.validityLabel" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
                     </div>
                 </div>
                 <div>
-                    <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Cliente / Razón Social</label>
-                    <input type="text" x-model="form.customerName" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-bold">
+                    <label class="block text-[11px] font-medium text-slate-500 mb-1">Cliente / Razón Social</label>
+                    <input type="text" x-model="form.customerName" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold">
                 </div>
-                <div class="grid grid-cols-2 gap-2.5">
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">NIT / C.I.</label>
-                        <input type="text" x-model="form.customerNit" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-mono">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Código</label>
+                        <input type="text" x-model="form.customerCode" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Cel / WhatsApp</label>
-                        <input type="text" x-model="form.customerPhone" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-mono">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">NIT / C.I.</label>
+                        <input type="text" x-model="form.customerNit" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Modelo Tractor</label>
-                        <input type="text" x-model="form.tractorModel" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-bold uppercase">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Cel / WhatsApp</label>
+                        <input type="text" x-model="form.customerPhone" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-mono">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Condición Venta</label>
-                        <input type="text" x-model="form.saleCondition" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Ciudad / Dir.</label>
+                        <input type="text" x-model="form.customerCity" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Modelo tractor</label>
+                        <input type="text" x-model="form.tractorModel" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold uppercase">
+                    </div>
+                    <div>
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Condición venta</label>
+                        <input type="text" x-model="form.saleCondition" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
                     </div>
                 </div>
                 <div>
-                    <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Observaciones</label>
-                    <textarea rows="2" x-model="form.observations" class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl"></textarea>
+                    <label class="block text-[11px] font-medium text-slate-500 mb-1">Observaciones (Obs:)</label>
+                    <input type="text" x-model="form.observations" placeholder="Ej. ENTREGA INMEDIATA / PROFORMA OVERHAUL"
+                           class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl">
                 </div>
             </div>
 
             @if(auth()->user()->isAdmin())
-                <!-- T.C. Interno (Solo Admin/Admin2, nunca en PDF) -->
-                <div class="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/25 border border-amber-300 dark:border-amber-800 space-y-3">
+                <!-- T.C. Interno (Solo Admin / Admin2, nunca sale en PDF) -->
+                <div class="p-4 rounded-2xl bg-amber-50/80 dark:bg-amber-950/25 border border-amber-300 dark:border-amber-800 space-y-3">
                     <div class="flex items-center justify-between">
-                        <span class="text-[11px] font-black uppercase text-amber-800 dark:text-amber-300">T.C. Interno (Solo esta cotización)</span>
-                        <span class="px-2 py-0.5 rounded bg-amber-200/70 dark:bg-amber-900 text-amber-900 dark:text-amber-200 text-[9px] font-black uppercase">Oculto en PDF</span>
+                        <span class="font-bold text-amber-900 dark:text-amber-300">Tipo de cambio interno (USD → Bs)</span>
+                        <span class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">No sale en PDF</span>
                     </div>
+                    <p class="text-[11px] text-amber-800/80 dark:text-amber-200/80">
+                        Multiplica cada precio base en USD por el T.C. que elijas únicamente para esta cotización (no altera el catálogo).
+                    </p>
                     <div class="flex flex-wrap gap-1.5">
                         <template x-for="r in [6.96, 7.50, 8.50, 9.50, 10.50, 11.00]" :key="r">
-                            <button type="button" @click="form.exchangeRate = r"
+                            <button type="button" @click="form.exchangeRate = r; applyInternalRate()"
                                     :class="Number(form.exchangeRate) === r ? 'bg-amber-600 text-white' : 'bg-white dark:bg-slate-900 text-amber-900 dark:text-amber-200 border border-amber-300'"
-                                    class="px-2.5 py-1 rounded-lg font-mono font-black text-[10px]" x-text="r.toFixed(2)"></button>
+                                    class="px-2.5 py-1 rounded-lg font-mono font-bold tabular-nums text-[11px]" x-text="r.toFixed(2)"></button>
                         </template>
                     </div>
                     <div class="grid grid-cols-2 gap-2">
-                        <input type="number" step="0.01" min="0.01" x-model.number="form.exchangeRate"
-                               class="px-3 py-2 bg-white dark:bg-slate-900 border border-amber-300 rounded-xl font-mono font-black">
-                        <select x-model="form.rateMode" class="px-2.5 py-2 bg-white dark:bg-slate-900 border border-amber-300 rounded-xl font-bold text-[11px]">
-                            <option value="proportional">Escalar (T.C. / 6.96)</option>
-                            <option value="inverse">Inverso (6.96 / T.C.)</option>
-                            <option value="direct">Multiplicar (× T.C.)</option>
-                        </select>
-                    </div>
-                    <div class="grid grid-cols-2 gap-2">
-                        <button type="button" @click="applyInternalRate()" class="py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl font-black uppercase text-[10px]">
-                            Aplicar a esta cotización
-                        </button>
-                        <button type="button" @click="restoreBasePrices()" class="py-2 bg-white dark:bg-slate-900 border border-amber-300 text-amber-900 dark:text-amber-200 rounded-xl font-black uppercase text-[10px]">
-                            Restaurar Base
+                        <input type="number" step="0.01" min="0.01" x-model.number="form.exchangeRate" @input="applyInternalRate()"
+                               class="px-3 py-2 bg-white dark:bg-slate-900 border border-amber-300 rounded-xl font-mono font-bold tabular-nums">
+                        <button type="button" @click="restoreBasePrices()"
+                                class="py-2 bg-white dark:bg-slate-900 border border-amber-300 text-amber-900 dark:text-amber-200 rounded-xl font-bold text-[11px]">
+                            Restaurar T.C. base
                         </button>
                     </div>
                 </div>
             @endif
 
-            <!-- Agregar Repuestos del Catálogo -->
-            <div class="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-2.5">
-                <h3 class="font-black uppercase text-xs">Agregar Repuestos (4,220 ítems)</h3>
-                <input type="text" x-model="prodSearch" placeholder="Buscar código, OEM o nombre..."
-                       class="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border rounded-xl font-bold">
-                <div class="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            <!-- Agregar Repuestos -->
+            <div class="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-bold text-slate-900 dark:text-white">Agregar repuestos (Lista USD)</h3>
+                    <span class="text-[11px] text-slate-400 tabular-nums" x-text="`${products.length.toLocaleString()} disponibles`"></span>
+                </div>
+                <input type="text" x-model="prodSearch" placeholder="Buscar por código, OEM, nombre o marca..."
+                       class="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl font-medium">
+                <div class="max-h-52 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-100 dark:border-slate-800 rounded-xl">
                     <template x-for="p in matchingProducts()" :key="p.id">
-                        <div @click="addProduct(p)" class="py-2 px-1 flex items-center justify-between gap-2 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/60 rounded-lg">
+                        <button type="button" @click="addProduct(p)"
+                                class="w-full py-2 px-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition">
                             <div class="min-w-0">
-                                <p class="font-bold truncate"><span class="font-mono text-brand" x-text="p.barcode"></span> · <span x-text="p.name"></span></p>
-                                <p class="text-[10px] text-slate-400" x-text="`${p.brand} · Stock: ${p.stock}`"></p>
+                                <p class="font-semibold truncate text-slate-900 dark:text-white">
+                                    <span class="font-mono text-brand" x-text="p.barcode"></span> · <span x-text="p.name"></span>
+                                </p>
+                                <p class="text-[11px] text-slate-400" x-text="`${p.brand} · Stock: ${p.stock}`"></p>
                             </div>
-                            <span class="font-mono font-black text-emerald-600 shrink-0" x-text="money(p.price)"></span>
-                        </div>
+                            <span class="font-mono font-bold tabular-nums text-emerald-600 shrink-0" x-text="`${money(p.price)} USD`"></span>
+                        </button>
                     </template>
                 </div>
             </div>
-        </div>
 
-        <!-- Derecha: Tabla editable + Preview Hoja Montaño + Acciones -->
-        <div class="xl:col-span-7 space-y-4 text-xs">
-            <div class="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-4">
+            <!-- Ítems Seleccionados + Totales -->
+            <div class="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-4">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <h3 class="font-black uppercase text-xs">Ítems en Cotización (Edición directa USD)</h3>
+                    <h3 class="font-bold text-slate-900 dark:text-white">Detalle cotizado (Precios en Bs)</h3>
                     <div class="flex items-center gap-1.5">
-                        <input type="number" step="0.01" min="0" x-model.number="targetTotal" placeholder="Total objetivo $"
-                               class="w-32 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border rounded-lg font-mono text-right font-bold">
-                        <button type="button" @click="scaleTotal()" class="px-3 py-1.5 bg-slate-900 text-white rounded-lg font-black uppercase text-[10px]">
-                            Modificar Total ($)
+                        <input type="number" step="0.01" min="0" x-model.number="targetTotal" placeholder="Nuevo total Bs"
+                               class="w-32 px-2.5 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg font-mono text-right font-bold tabular-nums">
+                        <button type="button" @click="scaleTotal()" class="px-3 py-1.5 bg-slate-900 text-white rounded-lg font-bold text-[11px]">
+                            Modificar total (Bs)
                         </button>
                     </div>
                 </div>
 
-                <div class="overflow-x-auto border rounded-xl">
+                <div class="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl">
                     <table class="w-full text-left">
-                        <thead class="bg-slate-100 dark:bg-slate-800 text-[10px] font-black uppercase text-slate-500">
+                        <thead class="bg-slate-50 dark:bg-slate-800 text-[11px] font-bold text-slate-500">
                             <tr>
                                 <th class="p-2.5">Cód.</th>
                                 <th class="p-2.5">Descripción</th>
                                 <th class="p-2.5 text-center">Cant.</th>
-                                <th class="p-2.5 text-right">Precio ($)</th>
-                                <th class="p-2.5 text-right">Subtotal</th>
+                                <th class="p-2.5 text-right">Precio (Bs)</th>
+                                <th class="p-2.5 text-right">Subtotal Bs</th>
                                 <th class="p-2.5"></th>
                             </tr>
                         </thead>
-                        <tbody class="divide-y">
+                        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
                             <template x-if="!form.items.length">
-                                <tr><td colspan="6" class="p-8 text-center text-slate-400 font-bold">Agrega repuestos desde el buscador izquierdo.</td></tr>
+                                <tr><td colspan="6" class="p-8 text-center text-slate-400">Agrega repuestos desde el buscador superior.</td></tr>
                             </template>
                             <template x-for="(it, idx) in form.items" :key="idx">
                                 <tr>
                                     <td class="p-2 font-mono font-bold text-brand" x-text="it.code"></td>
-                                    <td class="p-2 font-bold" x-text="it.description"></td>
+                                    <td class="p-2">
+                                        <p class="font-semibold text-slate-900 dark:text-white" x-text="it.description"></p>
+                                        <p class="text-[11px] font-mono text-slate-400 tabular-nums" x-text="`Lista: $${Number(it.basePrice || 0).toFixed(2)} USD`"></p>
+                                    </td>
                                     <td class="p-2 text-center">
-                                        <input type="number" min="0.01" step="0.01" x-model.number="it.quantity" class="w-16 px-1.5 py-1 text-center font-mono border rounded bg-slate-50 dark:bg-slate-800">
+                                        <input type="number" min="0.01" step="0.01" x-model.number="it.quantity"
+                                               class="w-16 px-1.5 py-1 text-center font-mono tabular-nums border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800">
                                     </td>
                                     <td class="p-2 text-right">
-                                        <input type="number" min="0" step="0.01" x-model.number="it.unitPrice" class="w-24 px-2 py-1 text-right font-mono font-black border rounded bg-slate-50 dark:bg-slate-800">
+                                        <input type="number" min="0" step="0.01" x-model.number="it.unitPrice"
+                                               class="w-24 px-2 py-1 text-right font-mono font-bold tabular-nums border border-slate-200 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-800">
                                     </td>
-                                    <td class="p-2 text-right font-mono font-black text-emerald-600" x-text="money(it.quantity * it.unitPrice)"></td>
+                                    <td class="p-2 text-right font-mono font-bold tabular-nums text-emerald-600" x-text="moneyBs(it.quantity * it.unitPrice)"></td>
                                     <td class="p-2 text-right">
-                                        <button @click="form.items.splice(idx, 1)" class="text-rose-500 font-black">✕</button>
+                                        <button type="button" @click="form.items.splice(idx, 1)" class="text-slate-400 hover:text-rose-600 font-bold">Quitar</button>
                                     </td>
                                 </tr>
                             </template>
@@ -182,73 +207,243 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Descuento ($)</label>
-                        <input type="number" step="0.01" min="0" x-model.number="form.discount" class="w-full px-3 py-2 border rounded-xl font-mono font-bold">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Descuento (Bs)</label>
+                        <input type="number" step="0.01" min="0" x-model.number="form.discount"
+                               class="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold tabular-nums bg-white dark:bg-slate-900">
                     </div>
                     <div>
-                        <label class="block text-[10px] font-black uppercase text-slate-400 mb-1">Pagado ($)</label>
-                        <input type="number" step="0.01" min="0" x-model.number="form.paidAmount" class="w-full px-3 py-2 border rounded-xl font-mono font-bold">
+                        <label class="block text-[11px] font-medium text-slate-500 mb-1">Pagado / Adelanto (Bs)</label>
+                        <input type="number" step="0.01" min="0" x-model.number="form.paidAmount"
+                               class="w-full px-3 py-2 border border-slate-200 dark:border-slate-700 rounded-xl font-mono font-bold tabular-nums bg-white dark:bg-slate-900">
                     </div>
                     <div class="p-3 rounded-xl bg-slate-950 text-white text-right">
-                        <p class="text-[9px] font-black uppercase text-slate-400">TOTAL USD</p>
-                        <p class="text-xl font-black font-mono text-emerald-400" x-text="`${money(totalUsd())} USD`"></p>
+                        <p class="text-[11px] text-slate-400">TOTAL Bs</p>
+                        <p class="text-lg font-extrabold font-mono tabular-nums text-emerald-400" x-text="moneyBs(totalBob())"></p>
                     </div>
-                </div>
-
-                <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700">
-                    <p class="text-[11px] font-black uppercase" x-text="`SON: ${window.MontanoPdf.numeroALetrasDolares(totalUsd())}`"></p>
                 </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                    <button @click="saveAndDownload()" :disabled="!form.items.length || saving"
-                            class="py-3 bg-brand hover:bg-brand-muted text-white rounded-xl font-black uppercase tracking-wider disabled:opacity-40">
-                        Guardar & Descargar PDF
+                    <button type="button" @click="saveAndDownload()" :disabled="!form.items.length || saving"
+                            class="py-3 bg-brand hover:bg-brand-muted text-white rounded-xl font-bold disabled:opacity-40 transition">
+                        Guardar y descargar PDF
                     </button>
-                    <button @click="openPdf()" :disabled="!form.items.length"
-                            class="py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-black uppercase tracking-wider disabled:opacity-40">
+                    <button type="button" @click="openPdf()" :disabled="!form.items.length"
+                            class="py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl font-bold disabled:opacity-40 transition">
                         Abrir / Imprimir PDF
                     </button>
-                    <button @click="shareWa()" :disabled="!form.items.length"
-                            class="py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-black uppercase tracking-wider disabled:opacity-40">
+                    <button type="button" @click="shareWa()" :disabled="!form.items.length"
+                            class="py-3 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-bold disabled:opacity-40 transition">
                         Enviar PDF WhatsApp
                     </button>
                 </div>
             </div>
         </div>
+
+        <!-- Columna Derecha: Vista Previa Hoja Oficial Montaño Tractor (Bs, sin T.C.) -->
+        <div class="xl:col-span-6 space-y-3">
+            <div class="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
+                <div>
+                    <p class="font-bold text-slate-900 dark:text-white">Vista previa formato oficial PDF</p>
+                    <p class="text-[11px] text-slate-400">Hoja carta · Bolivianos (Bs) · Sin tipo de cambio visible</p>
+                </div>
+                <span class="font-mono font-bold text-brand tabular-nums">N° <span x-text="form.quoteNumber"></span></span>
+            </div>
+
+            <div class="overflow-x-auto rounded-2xl border border-slate-300 bg-white shadow-sm">
+                <div class="min-w-[560px] bg-white text-slate-900 p-6 sm:p-7 text-[11px] leading-snug">
+                    <!-- Header -->
+                    <div class="flex items-start justify-between gap-4 mb-5">
+                        <div class="flex-1 text-center pt-2">
+                            <h2 class="text-3xl font-extrabold tracking-tight text-black">COTIZACIÓN</h2>
+                        </div>
+                        <div class="border border-slate-700 rounded-lg px-4 py-3 text-center shrink-0">
+                            <p class="font-bold text-xs text-black font-mono">
+                                N° COTIZACIÓN : <span x-text="form.quoteNumber"></span>
+                            </p>
+                        </div>
+                    </div>
+
+                    <!-- Customer Box + Logo -->
+                    <div class="grid grid-cols-12 gap-4 items-center mb-4">
+                        <div class="col-span-9 border border-slate-700 rounded-lg p-3 grid grid-cols-2 gap-x-4 gap-y-1 text-[10px]">
+                            <div class="space-y-1">
+                                <p><span class="font-bold">Cliente:</span> <span x-text="(form.customerName || 'CLIENTE GENERAL').toUpperCase()"></span></p>
+                                <p><span class="font-bold">Código Cliente:</span> <span x-text="form.customerCode || 'S/N'"></span></p>
+                                <p><span class="font-bold">NIT/C.I. R.S.:</span> <span x-text="form.customerNit || 'S/N'"></span></p>
+                                <p><span class="font-bold">Cel-Tel:</span> <span x-text="form.customerPhone || 'S/N'"></span></p>
+                            </div>
+                            <div class="space-y-1">
+                                <p><span class="font-bold">Fecha:</span> <span x-text="new Date().toLocaleDateString('es-BO')"></span></p>
+                                <p><span class="font-bold">Dirección / Ciudad:</span> <span x-text="(form.customerCity || 'SANTA CRUZ / BOLIVIA').toUpperCase()"></span></p>
+                                <p><span class="font-bold">Correo:</span> <span x-text="form.customerEmail || 'S/N'"></span></p>
+                                <p><span class="font-bold">Vendedor:</span> <span>{{ auth()->user()->full_name }}</span></p>
+                            </div>
+                        </div>
+                        <div class="col-span-3 flex items-center justify-center">
+                            <img src="{{ asset('assets/montano_logo.png') }}" alt="Montaño Tractor" class="w-24 h-auto object-contain">
+                        </div>
+                    </div>
+
+                    <!-- Salutation -->
+                    <div class="border border-slate-700 rounded-md px-3 py-1.5 mb-3 text-[10px]">
+                        <p class="font-bold">De nuestras consideraciones:</p>
+                        <p>A continuación presentamos nuestra oferta para la provisión de los siguientes repuestos:</p>
+                    </div>
+
+                    <!-- Detail Table -->
+                    <div class="border border-slate-800 overflow-hidden mb-3">
+                        <div class="bg-[#4b4b4b] text-white font-bold text-center py-1 text-[10px] tracking-wide">
+                            DETALLE DE COTIZACIÓN
+                        </div>
+                        <table class="w-full border-collapse text-[10px]">
+                            <thead>
+                                <tr class="bg-[#cdcdcd] font-bold text-black">
+                                    <th class="border border-slate-700 py-1 px-1.5 text-center w-10">ITEM</th>
+                                    <th class="border border-slate-700 py-1 px-1.5 text-center w-16">CÓDIGO</th>
+                                    <th class="border border-slate-700 py-1 px-1.5 text-center w-16">CANTIDAD</th>
+                                    <th class="border border-slate-700 py-1 px-2 text-center">DESCRIPCIÓN</th>
+                                    <th class="border border-slate-700 py-1 px-1.5 text-right w-20">PRECIO (Bs)</th>
+                                    <th class="border border-slate-700 py-1 px-1.5 text-right w-20">TOTAL Bs</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template x-for="(r, i) in previewRows()" :key="i">
+                                    <tr class="h-6">
+                                        <td class="border border-slate-700 px-1.5 text-center" x-text="i + 1"></td>
+                                        <td class="border border-slate-700 px-1.5 text-center font-mono" x-text="r.description ? r.code : ''"></td>
+                                        <td class="border border-slate-700 px-1.5 text-center tabular-nums" x-text="r.description ? r.quantity : ''"></td>
+                                        <td class="border border-slate-700 px-2 text-left uppercase" x-text="r.description || ''"></td>
+                                        <td class="border border-slate-700 px-1.5 text-right font-mono tabular-nums" x-text="r.description ? Number(r.unitPrice || 0).toFixed(2) : ''"></td>
+                                        <td class="border border-slate-700 px-1.5 text-right font-mono font-bold tabular-nums" x-text="r.description ? (Number(r.quantity) * Number(r.unitPrice)).toFixed(2) : ''"></td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <!-- Lower Split -->
+                    <div class="grid grid-cols-12 gap-4 items-start">
+                        <div class="col-span-7 space-y-2.5 text-[9.5px]">
+                            <p>Obs: <span x-text="form.observations || 'SIN OBSERVACIONES'"></span></p>
+                            <p class="font-bold uppercase pt-2" x-text="`SON: ${window.MontanoPdf.numeroALetrasBolivianos(totalBob())}`"></p>
+                            <div class="border-b border-slate-700 pb-0.5 w-60">
+                                <p class="font-bold">MODELO DEL TRACTOR</p>
+                                <p class="uppercase" x-text="form.tractorModel || 'REPUESTOS'"></p>
+                            </div>
+                            <div class="border-b border-slate-700 pb-0.5 w-60">
+                                <p class="font-bold">CONDICIONES DE VENTA (STOCK O PEDIDO)</p>
+                                <p x-text="form.saleCondition || 'Stock'"></p>
+                            </div>
+                            <div class="border-b border-red-700 pb-0.5 w-60 text-red-700">
+                                <p class="font-bold">TIEMPO DE VALIDEZ</p>
+                                <p x-text="form.validityLabel || '7 días'"></p>
+                            </div>
+                            <p class="font-bold text-[8.5px] pt-1">*PRECIOS SUJETOS A CAMBIO SIN PREVIO AVISO*</p>
+                        </div>
+
+                        <div class="col-span-5 space-y-4">
+                            <div class="border border-slate-700 text-[10px]">
+                                <div class="flex justify-between px-2.5 py-1 bg-[#e8e8e8] border-b border-slate-700 font-bold">
+                                    <span>SUBTOTAL Bs</span>
+                                    <span class="font-mono tabular-nums" x-text="subtotalBob().toFixed(2)"></span>
+                                </div>
+                                <div class="flex justify-between px-2.5 py-1 bg-[#e0e0e0] border-b border-slate-700 font-bold">
+                                    <span>DESCUENTO Bs</span>
+                                    <span class="font-mono tabular-nums" x-text="Number(form.discount || 0).toFixed(2)"></span>
+                                </div>
+                                <div class="flex justify-between px-2.5 py-1 bg-[#cccccc] border-b border-slate-700 font-bold">
+                                    <span>TOTAL Bs</span>
+                                    <span class="font-mono tabular-nums" x-text="totalBob().toFixed(2)"></span>
+                                </div>
+                                <div class="flex justify-between px-2.5 py-1 bg-[#fcf0cc] border-b border-slate-700 font-bold">
+                                    <span>PAGADO Bs</span>
+                                    <span class="font-mono tabular-nums" x-text="Number(form.paidAmount || 0).toFixed(2)"></span>
+                                </div>
+                                <div class="flex justify-between px-2.5 py-1 bg-[#cfecf4] font-bold">
+                                    <span>SALDO Bs</span>
+                                    <span class="font-mono tabular-nums" x-text="balanceBob().toFixed(2)"></span>
+                                </div>
+                            </div>
+
+                            <div class="text-center space-y-1 text-[8.5px] text-slate-800 pt-2">
+                                <img src="{{ asset('assets/fiatagri_logo.png') }}" alt="FIATAGRI" class="w-20 h-auto object-contain mx-auto mb-1.5">
+                                <p class="uppercase font-medium" x-text="window.APP_SETTINGS.address || 'AV. BLANCO GALINDO - KM6 URBANIZACIÓN SAUSALITO'"></p>
+                                <p class="font-medium" x-text="window.APP_SETTINGS.phone || '70748998 - 71438265'"></p>
+                                <p class="font-medium" x-text="window.APP_SETTINGS.company_website || 'www.montanotractor.com'"></p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-5 pt-2">
+                        <img src="{{ asset('assets/brands_strip.png') }}" alt="Marcas de Tractores" class="w-full h-auto object-contain">
+                    </div>
+                </div>
+            </div>
+        </div>
     </div>
 
-    <!-- TAB: GUARDADAS -->
-    <div x-show="tab === 'saved'" x-cloak class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-auto shadow-sm">
-        <table class="w-full text-left text-xs">
-            <thead class="bg-slate-50 dark:bg-slate-800/70 text-[10px] font-black uppercase text-slate-400">
-                <tr>
-                    <th class="p-4">N° Cotización</th>
-                    <th class="p-4">Cliente</th>
-                    <th class="p-4">Vendedor</th>
-                    <th class="p-4">Tractor</th>
-                    <th class="p-4 text-center">Ítems</th>
-                    <th class="p-4 text-right">Total USD</th>
-                    <th class="p-4 text-right">Acciones PDF</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y">
-                <template x-for="q in savedQuotes" :key="q.id">
-                    <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        <td class="p-4 font-mono font-black text-brand" x-text="`N° ${q.quote_number}`"></td>
-                        <td class="p-4 font-bold" x-text="q.customer_name"></td>
-                        <td class="p-4" x-text="q.seller_name"></td>
-                        <td class="p-4 font-bold uppercase text-[11px]" x-text="q.tractor_model"></td>
-                        <td class="p-4 text-center font-mono" x-text="q.details?.length || 0"></td>
-                        <td class="p-4 text-right font-mono font-black text-emerald-600" x-text="`${money(q.total)} USD`"></td>
-                        <td class="p-4 text-right space-x-1 whitespace-nowrap">
-                            <button @click="downloadSaved(q)" class="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-[10px] font-black uppercase">PDF</button>
-                            <button @click="waSaved(q)" class="px-3 py-1.5 bg-emerald-600 text-white rounded-lg text-[10px] font-black uppercase">WhatsApp</button>
-                        </td>
+    <!-- TAB: HISTORIAL GUARDADAS -->
+    <div x-show="tab === 'saved'" x-cloak class="space-y-4">
+        <div class="p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+            <input type="text" x-model="historySearch" placeholder="Buscar por N° cotización, cliente o modelo de tractor..."
+                   class="flex-1 min-w-[240px] px-3.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-medium">
+            <span class="text-xs text-slate-500 tabular-nums" x-text="`${filteredSaved().length} proformas registradas`"></span>
+        </div>
+
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 overflow-x-auto">
+            <table class="w-full text-left text-xs">
+                <thead class="bg-slate-50 dark:bg-slate-800/70 text-[11px] font-bold text-slate-500 border-b border-slate-200 dark:border-slate-800">
+                    <tr>
+                        <th class="px-4 py-3">N° Cotización</th>
+                        <th class="px-4 py-3">Cliente</th>
+                        <th class="px-4 py-3">Vendedor</th>
+                        <th class="px-4 py-3">Tractor</th>
+                        <th class="px-4 py-3 text-center">Ítems</th>
+                        <th class="px-4 py-3 text-right">Total Bs</th>
+                        <th class="px-4 py-3 text-right">Acciones</th>
                     </tr>
-                </template>
-            </tbody>
-        </table>
+                </thead>
+                <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+                    <template x-if="filteredSaved().length === 0">
+                        <tr><td colspan="7" class="px-4 py-10 text-center text-slate-400">No hay cotizaciones guardadas que coincidan con tu búsqueda.</td></tr>
+                    </template>
+                    <template x-for="q in filteredSaved()" :key="q.id">
+                        <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                            <td class="px-4 py-3 font-mono font-bold text-brand tabular-nums" x-text="`N° ${q.quote_number}`"></td>
+                            <td class="px-4 py-3 font-semibold text-slate-900 dark:text-white" x-text="q.customer_name"></td>
+                            <td class="px-4 py-3 text-slate-600 dark:text-slate-300" x-text="q.seller_name"></td>
+                            <td class="px-4 py-3 font-medium uppercase text-[11px]" x-text="q.tractor_model"></td>
+                            <td class="px-4 py-3 text-center font-mono tabular-nums" x-text="q.details?.length || 0"></td>
+                            <td class="px-4 py-3 text-right font-mono font-bold tabular-nums text-emerald-600"
+                                x-text="moneyBs(Number(q.total) * (q.currency_mode === 'USD' ? (q.exchange_rate || 6.96) : 1))"></td>
+                            <td class="px-4 py-3 text-right space-x-1.5 whitespace-nowrap">
+                                <button type="button" @click="loadIntoEditor(q)" class="px-2.5 py-1.5 bg-slate-100 dark:bg-slate-800 hover:text-brand rounded-lg font-semibold text-[11px]">Cargar</button>
+                                <button type="button" @click="downloadSaved(q)" class="px-2.5 py-1.5 bg-slate-900 text-white rounded-lg font-bold text-[11px]">PDF</button>
+                                <button type="button" @click="waSaved(q)" class="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg font-bold text-[11px]">WhatsApp</button>
+                                @if(auth()->user()->isAdmin())
+                                    <button type="button" @click="deleteTarget = q" class="px-2 py-1.5 text-rose-600 hover:underline font-semibold text-[11px]">Eliminar</button>
+                                @endif
+                            </td>
+                        </tr>
+                    </template>
+                </tbody>
+            </table>
+        </div>
     </div>
+
+    @if(auth()->user()->isAdmin())
+        <!-- Confirmar Eliminar Cotización -->
+        <div x-show="deleteTarget" x-cloak class="fixed inset-0 bg-slate-950/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div class="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-md border border-slate-200 dark:border-slate-800 p-6 space-y-4 text-xs">
+                <h3 class="font-bold text-sm text-slate-900 dark:text-white">Eliminar cotización</h3>
+                <p class="text-slate-500">¿Confirmas eliminar la cotización <strong class="font-mono text-brand" x-text="`N° ${deleteTarget?.quote_number}`"></strong>?</p>
+                <div class="flex justify-end gap-2">
+                    <button type="button" @click="deleteTarget = null" class="px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-xl font-semibold">Cancelar</button>
+                    <button type="button" @click="confirmDelete()" class="px-4 py-2 bg-rose-600 hover:bg-rose-500 text-white rounded-xl font-bold">Eliminar</button>
+                </div>
+            </div>
+        </div>
+    @endif
 </div>
 @endsection
 
@@ -263,9 +458,11 @@ function quotationsPage() {
         savedQuotes: [],
         selectedCustomerId: '',
         prodSearch: '',
+        historySearch: '',
         targetTotal: '',
         saving: false,
         banner: '',
+        deleteTarget: null,
         form: {
             quoteNumber: '11505',
             customerName: 'CLIENTE GENERAL',
@@ -279,7 +476,6 @@ function quotationsPage() {
             validityLabel: '7 días',
             observations: '',
             exchangeRate: window.EXCHANGE_RATE || 6.96,
-            rateMode: 'proportional',
             discount: 0,
             paidAmount: 0,
             items: [],
@@ -308,16 +504,31 @@ function quotationsPage() {
             const q = this.prodSearch.trim().toLowerCase();
             return this.products.filter(p => !q || [p.barcode, p.oem_codes, p.name, p.brand].some(v => (v || '').toLowerCase().includes(q))).slice(0, 35);
         },
+        filteredSaved() {
+            const q = this.historySearch.trim().toLowerCase();
+            if (!q) return this.savedQuotes;
+            return this.savedQuotes.filter(item =>
+                [item.quote_number, item.customer_name, item.tractor_model, item.seller_name].some(v => String(v || '').toLowerCase().includes(q))
+            );
+        },
+        previewRows() {
+            const rows = this.form.items.map(it => ({ ...it }));
+            while (rows.length < 5) rows.push({ code: '', quantity: '', description: '', unitPrice: 0 });
+            return rows;
+        },
         applyCustomer() {
             const c = this.customers.find(x => String(x.id) === String(this.selectedCustomerId));
             if (!c) return;
             this.form.customerName = c.name;
             this.form.customerCode = `CLI-${String(c.id).padStart(3, '0')}`;
+            this.form.customerNit = c.ci_nit || c.ci_extra || 'S/N';
             this.form.customerPhone = c.phone || 'S/N';
             this.form.customerCity = c.address || 'SANTA CRUZ / BOLIVIA';
             this.form.customerEmail = c.email || 'S/N';
         },
         addProduct(p) {
+            const rate = Number(this.form.exchangeRate || window.EXCHANGE_RATE || 6.96) || 6.96;
+            const baseUsd = Number(p.price || 0);
             const existing = this.form.items.find(i => i.id === p.id);
             if (existing) existing.quantity++;
             else {
@@ -326,38 +537,46 @@ function quotationsPage() {
                     code: p.barcode || 'S/C',
                     description: p.name,
                     quantity: 1,
-                    unitPrice: Number(p.price || 0),
-                    basePrice: Number(p.price || 0),
+                    basePrice: baseUsd,
+                    unitPrice: window.MontanoPdf.computeRateAdjustedPrice(baseUsd, rate, 'direct', 6.96),
                 });
             }
         },
         applyInternalRate() {
             if (!window.IS_ADMIN) return;
             const rate = Number(this.form.exchangeRate || 6.96);
+            if (!Number.isFinite(rate) || rate <= 0) return;
             this.form.items = this.form.items.map(it => ({
                 ...it,
-                unitPrice: window.MontanoPdf.computeRateAdjustedPrice(it.basePrice, rate, this.form.rateMode, 6.96),
+                unitPrice: window.MontanoPdf.computeRateAdjustedPrice(it.basePrice, rate, 'direct', 6.96),
             }));
         },
         restoreBasePrices() {
-            this.form.exchangeRate = 6.96;
-            this.form.items = this.form.items.map(it => ({ ...it, unitPrice: Number(it.basePrice || 0) }));
+            const baseRate = Number(window.EXCHANGE_RATE || 6.96) || 6.96;
+            this.form.exchangeRate = baseRate;
+            this.form.items = this.form.items.map(it => ({
+                ...it,
+                unitPrice: window.MontanoPdf.computeRateAdjustedPrice(it.basePrice, baseRate, 'direct', baseRate),
+            }));
         },
         scaleTotal() {
             const target = Number(this.targetTotal);
-            const sub = this.subtotalUsd();
+            const sub = this.subtotalBob();
             if (!Number.isFinite(target) || target < 0 || sub <= 0) return;
             const ratio = (target + Number(this.form.discount || 0)) / sub;
             this.form.items = this.form.items.map(it => ({ ...it, unitPrice: Math.max(0, Number((it.unitPrice * ratio).toFixed(2))) }));
         },
-        subtotalUsd() {
+        subtotalBob() {
             return this.form.items.reduce((s, it) => s + Number(it.quantity || 0) * Number(it.unitPrice || 0), 0);
         },
-        totalUsd() {
-            return Math.max(0, this.subtotalUsd() - Number(this.form.discount || 0));
+        totalBob() {
+            return Math.max(0, this.subtotalBob() - Number(this.form.discount || 0));
+        },
+        balanceBob() {
+            return Math.max(0, this.totalBob() - Number(this.form.paidAmount || 0));
         },
         payloadFromForm() {
-            const total = this.totalUsd();
+            const total = this.totalBob();
             return {
                 quoteNumber: this.form.quoteNumber,
                 dateFormatted: new Date().toLocaleDateString('es-BO'),
@@ -379,11 +598,11 @@ function quotationsPage() {
                 tractorModel: this.form.tractorModel,
                 saleCondition: this.form.saleCondition,
                 validityLabel: this.form.validityLabel,
-                subtotal: this.subtotalUsd(),
+                subtotal: this.subtotalBob(),
                 discount: Number(this.form.discount || 0),
                 total,
                 paidAmount: Number(this.form.paidAmount || 0),
-                balanceAmount: Math.max(0, total - Number(this.form.paidAmount || 0)),
+                balanceAmount: this.balanceBob(),
             };
         },
         async persist() {
@@ -402,11 +621,12 @@ function quotationsPage() {
                     sale_condition: this.form.saleCondition,
                     validity_label: this.form.validityLabel,
                     observations: this.form.observations,
-                    exchange_rate: window.IS_ADMIN ? Number(this.form.exchangeRate || 6.96) : 6.96,
-                    subtotal: this.subtotalUsd(),
+                    exchange_rate: window.IS_ADMIN ? Number(this.form.exchangeRate || 6.96) : (window.EXCHANGE_RATE || 6.96),
+                    currency_mode: 'BOB',
+                    subtotal: this.subtotalBob(),
                     discount_amount: Number(this.form.discount || 0),
                     paid_amount: Number(this.form.paidAmount || 0),
-                    total: this.totalUsd(),
+                    total: this.totalBob(),
                     items: this.form.items.map(it => ({
                         id: it.id,
                         code: it.code,
@@ -425,23 +645,57 @@ function quotationsPage() {
                 const qNum = await this.persist();
                 this.form.quoteNumber = qNum;
                 await window.MontanoPdf.download(this.payloadFromForm());
-                this.banner = `Cotización N° ${qNum} guardada y PDF descargado.`;
+                this.banner = `Cotización N° ${qNum} guardada en Bs y PDF descargado.`;
                 this.form.items = [];
                 this.form.quoteNumber = this.nextNumber(this.savedQuotes);
             } finally {
                 this.saving = false;
             }
         },
-        async openPdf() {
-            await window.MontanoPdf.openPdf(this.payloadFromForm());
-        },
+        async openPdf() { await window.MontanoPdf.openPdf(this.payloadFromForm()); },
         async shareWa() {
             const qNum = await this.persist();
             this.form.quoteNumber = qNum;
             await window.MontanoPdf.shareWhatsApp(this.payloadFromForm(), this.form.customerPhone);
             this.banner = `Cotización N° ${qNum} lista para WhatsApp.`;
         },
+        loadIntoEditor(q) {
+            const rate = Number(q.exchange_rate || 6.96) || 6.96;
+            const mult = q.currency_mode === 'USD' ? rate : 1;
+            this.form.quoteNumber = this.nextNumber(this.savedQuotes);
+            this.form.customerName = q.customer_name || 'CLIENTE GENERAL';
+            this.form.customerCode = q.customer_code || 'S/N';
+            this.form.customerNit = q.customer_nit || 'S/N';
+            this.form.customerPhone = q.customer_phone || 'S/N';
+            this.form.customerCity = q.customer_city || 'SANTA CRUZ / BOLIVIA';
+            this.form.customerEmail = q.customer_email || 'S/N';
+            this.form.tractorModel = q.tractor_model || 'REPUESTOS';
+            this.form.saleCondition = q.sale_condition || 'Stock';
+            this.form.validityLabel = q.validity_label || '7 días';
+            this.form.observations = q.observations || '';
+            this.form.exchangeRate = rate;
+            this.form.discount = Number((Number(q.discount_amount || 0) * mult).toFixed(2));
+            this.form.paidAmount = 0;
+            this.form.items = (q.details || []).map(d => {
+                const prod = this.products.find(p => p.id === d.product_id);
+                const unitBs = Number((Number(d.unit_price || 0) * mult).toFixed(2));
+                return {
+                    id: d.product_id,
+                    code: d.product_code || prod?.barcode || '-',
+                    description: d.product_name || prod?.name || 'Repuesto',
+                    quantity: Number(d.quantity || 1),
+                    basePrice: prod ? Number(prod.price) : Number((unitBs / rate).toFixed(2)),
+                    unitPrice: unitBs,
+                };
+            });
+            this.tab = 'new';
+            this.banner = `Proforma N° ${q.quote_number} cargada como plantilla para nueva cotización N° ${this.form.quoteNumber}.`;
+        },
         payloadFromSaved(q) {
+            const rate = Number(q.exchange_rate || 6.96) || 6.96;
+            const mult = q.currency_mode === 'USD' ? rate : 1;
+            const totalBob = Number((Number(q.total || 0) * mult).toFixed(2));
+            const paidBob = Number((Number(q.paid_amount || 0) * mult).toFixed(2));
             return {
                 quoteNumber: q.quote_number,
                 dateFormatted: new Date(q.created_at).toLocaleDateString('es-BO'),
@@ -456,22 +710,29 @@ function quotationsPage() {
                     code: d.product_code || '-',
                     quantity: Number(d.quantity || 1),
                     description: d.product_name || 'Repuesto',
-                    unitPrice: Number(d.unit_price || 0),
-                    subtotal: Number(d.subtotal || 0),
+                    unitPrice: Number((Number(d.unit_price || 0) * mult).toFixed(2)),
+                    subtotal: Number((Number(d.subtotal || 0) * mult).toFixed(2)),
                 })),
                 observations: q.observations,
                 tractorModel: q.tractor_model,
                 saleCondition: q.sale_condition,
                 validityLabel: q.validity_label,
-                subtotal: Number(q.subtotal || q.total || 0),
-                discount: Number(q.discount_amount || 0),
-                total: Number(q.total || 0),
-                paidAmount: Number(q.paid_amount || 0),
-                balanceAmount: Math.max(0, Number(q.total || 0) - Number(q.paid_amount || 0)),
+                subtotal: Number((Number(q.subtotal || q.total || 0) * mult).toFixed(2)),
+                discount: Number((Number(q.discount_amount || 0) * mult).toFixed(2)),
+                total: totalBob,
+                paidAmount: paidBob,
+                balanceAmount: Math.max(0, Number((totalBob - paidBob).toFixed(2))),
             };
         },
         async downloadSaved(q) { await window.MontanoPdf.download(this.payloadFromSaved(q)); },
-        async waSaved(q) { await window.MontanoPdf.shareWhatsApp(this.payloadFromSaved(q), q.customer_phone); }
+        async waSaved(q) { await window.MontanoPdf.shareWhatsApp(this.payloadFromSaved(q), q.customer_phone); },
+        async confirmDelete() {
+            if (!this.deleteTarget) return;
+            await window.apiFetch(`/api/quotations/${this.deleteTarget.id}`, { method: 'DELETE' });
+            this.banner = `Cotización N° ${this.deleteTarget.quote_number} eliminada.`;
+            this.deleteTarget = null;
+            this.savedQuotes = await window.apiFetch('/api/quotations');
+        }
     };
 }
 </script>

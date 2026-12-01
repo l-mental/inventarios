@@ -864,18 +864,96 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
     const nextId = store.customers.reduce((max, c) => Math.max(max, c.id), 0) + 1;
     const newCust: Customer = {
       id: nextId,
-      name: body.name,
+      name: String(body.name || '').trim(),
+      ci_nit: String(body.ci_nit || '').trim(),
+      ci_extra: String(body.ci_extra || '').trim(),
       email: body.email || '',
       phone: body.phone || '',
       address: body.address || '',
       points: 0,
       credit_balance: 0,
-      created_at: nowIso
+      registered_at: body.registered_at || nowIso.slice(0, 10),
+      created_at: nowIso,
+      updated_at: nowIso,
     };
     store.customers.push(newCust);
     logLocalAudit(store, currentUser, 'CREATE', 'CUSTOMER', nextId, `Cliente creado: ${newCust.name}`);
     saveStore(store);
     return { id: nextId };
+  }
+  if (path === '/api/customers/bulk-import' && method === 'POST') {
+    requireAdmin();
+    const items = Array.isArray(body?.items) ? body.items : [];
+    const mode = body?.mode || 'upsert';
+    const clearFirst = Boolean(body?.clearFirst);
+    if (clearFirst && mode === 'replace_all') {
+      store.customers = [];
+    }
+
+    let nextId = store.customers.reduce((max, c) => Math.max(max, c.id), 0) + 1;
+    let inserted = 0;
+    let updated = 0;
+    let skipped = 0;
+
+    for (const item of items) {
+      const cleanName = String(item?.name || '').trim();
+      if (!cleanName) {
+        skipped++;
+        continue;
+      }
+
+      const cleanCi = String(item?.ci_nit || '').trim();
+      const cleanCiExtra = String(item?.ci_extra || '').trim();
+      const cleanPhone = String(item?.phone || '').trim();
+      const cleanAddress = String(item?.address || '').trim();
+      const cleanEmail = String(item?.email || '').trim();
+      const regDate = String(item?.registered_at || '').trim();
+      const updDate = String(item?.updated_at || '').trim();
+
+      const upperName = cleanName.toUpperCase();
+      const existing = store.customers.find(c => {
+        if (cleanCi && c.ci_nit && c.ci_nit.trim() === cleanCi) return true;
+        if (c.name.trim().toUpperCase() !== upperName) return false;
+        if (cleanPhone && c.phone && c.phone.trim() !== cleanPhone) return false;
+        return true;
+      });
+
+      if (existing) {
+        if (mode === 'insert_only') {
+          skipped++;
+          continue;
+        }
+        existing.name = cleanName;
+        existing.ci_nit = cleanCi || existing.ci_nit || '';
+        existing.ci_extra = cleanCiExtra || existing.ci_extra || '';
+        if (cleanEmail) existing.email = cleanEmail;
+        if (cleanPhone) existing.phone = cleanPhone;
+        if (cleanAddress) existing.address = cleanAddress;
+        if (regDate) existing.registered_at = regDate;
+        existing.updated_at = updDate || nowIso;
+        updated++;
+      } else {
+        store.customers.push({
+          id: nextId++,
+          name: cleanName,
+          ci_nit: cleanCi,
+          ci_extra: cleanCiExtra,
+          email: cleanEmail,
+          phone: cleanPhone,
+          address: cleanAddress,
+          points: 0,
+          credit_balance: 0,
+          registered_at: regDate || nowIso.slice(0, 10),
+          created_at: regDate || nowIso,
+          updated_at: updDate || nowIso,
+        });
+        inserted++;
+      }
+    }
+
+    logLocalAudit(store, currentUser, 'BULK_IMPORT', 'CUSTOMER', 0, `Importación masiva de clientes: ${inserted} nuevos, ${updated} actualizados`);
+    saveStore(store);
+    return { success: true, inserted, updated, skipped };
   }
   if (path.startsWith('/api/customers/') && method === 'PUT') {
     requireAdmin();
@@ -885,9 +963,12 @@ export async function handleLocalApiRequest(url: string, options: RequestInit = 
       store.customers[idx] = {
         ...store.customers[idx],
         name: body.name ?? store.customers[idx].name,
+        ci_nit: body.ci_nit ?? store.customers[idx].ci_nit,
+        ci_extra: body.ci_extra ?? store.customers[idx].ci_extra,
         email: body.email ?? store.customers[idx].email,
         phone: body.phone ?? store.customers[idx].phone,
-        address: body.address ?? store.customers[idx].address
+        address: body.address ?? store.customers[idx].address,
+        updated_at: nowIso,
       };
       logLocalAudit(store, currentUser, 'UPDATE', 'CUSTOMER', id, `Cliente actualizado: ${store.customers[idx].name}`);
       saveStore(store);

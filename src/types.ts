@@ -56,12 +56,16 @@ export interface Product {
 export interface Customer {
   id: number;
   name: string;
+  ci_nit?: string;
+  ci_extra?: string;
   email: string;
   phone: string;
   address: string;
   points?: number;
   credit_balance?: number;
+  registered_at?: string;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface Supplier {
@@ -201,7 +205,7 @@ export interface Quotation {
   customer_city?: string;
   customer_email?: string;
   exchange_rate?: number;
-  currency_mode?: 'USD_TO_BS' | 'BS_SCALED' | 'BS_DIRECT';
+  currency_mode?: 'BOB' | 'USD' | 'USD_TO_BS' | 'BS_SCALED' | 'BS_DIRECT';
   tractor_model?: string;
   sale_condition?: string;
   validity_label?: string;

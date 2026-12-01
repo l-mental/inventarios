@@ -46,7 +46,7 @@ window.MontanoPdf = (() => {
         return partes.join(' ').trim();
     }
 
-    function numeroALetrasDolares(amount) {
+    function numeroALetrasBolivianos(amount) {
         const safe = Math.max(0, Number(amount || 0));
         const entero = Math.floor(safe);
         const centavos = Math.round((safe - entero) * 100);
@@ -54,15 +54,15 @@ window.MontanoPdf = (() => {
         const centavosFinal = centavos === 100 ? 0 : centavos;
         const cc = String(centavosFinal).padStart(2, '0');
         const letras = enteroAjustado === 1 ? 'UN' : convertirEntero(enteroAjustado);
-        const moneda = enteroAjustado === 1 ? 'DOLAR AMERICANO' : 'DOLARES AMERICANOS';
+        const moneda = enteroAjustado === 1 ? 'BOLIVIANO' : 'BOLIVIANOS';
         return `${letras} ${cc}/100 ${moneda}`;
     }
 
-    function computeRateAdjustedPrice(basePrice, rate, mode = 'proportional', baseRate = BASE_RATE) {
+    function computeRateAdjustedPrice(basePrice, rate, mode = 'direct', baseRate = BASE_RATE) {
         const safeBase = Math.max(0, Number(basePrice || 0));
         const safeRateBase = baseRate > 0 ? baseRate : BASE_RATE;
-        if (!Number.isFinite(rate) || rate <= 0) return Number(safeBase.toFixed(2));
-        let factor = 1;
+        if (!Number.isFinite(rate) || rate <= 0) return Number((safeBase * safeRateBase).toFixed(2));
+        let factor = rate;
         if (mode === 'proportional') factor = rate / safeRateBase;
         else if (mode === 'inverse') factor = safeRateBase / rate;
         else factor = rate;
@@ -230,7 +230,7 @@ window.MontanoPdf = (() => {
         doc.setFont('helvetica', 'normal');
         doc.text('A continuación presentamos nuestra oferta para la provisión de los siguientes repuestos:', marginX + 2.5, salY + 8);
 
-        // Tabla DETALLE DE COTIZACIÓN (siempre en USD $, sin tipo de cambio)
+        // Tabla DETALLE DE COTIZACIÓN (en Bolivianos Bs, sin mostrar tipo de cambio)
         const tableRows = (data.items || []).map((item, idx) => [
             String(idx + 1),
             item.code || '-',
@@ -252,7 +252,7 @@ window.MontanoPdf = (() => {
                     colSpan: 6,
                     styles: { fillColor: [75, 75, 75], textColor: [255, 255, 255], halign: 'center', fontStyle: 'bold', fontSize: 8.8, cellPadding: 1.8 },
                 }],
-                ['ITEM', 'CÓDIGO', 'CANTIDAD', 'DESCRIPCIÓN', 'PRECIO ($)', 'TOTAL USD'],
+                ['ITEM', 'CÓDIGO', 'CANTIDAD', 'DESCRIPCIÓN', 'PRECIO (Bs)', 'TOTAL Bs'],
             ],
             body: tableRows,
             theme: 'grid',
@@ -291,11 +291,11 @@ window.MontanoPdf = (() => {
         const valW = 26;
         const rowH = 6.2;
         const totalsRows = [
-            { label: 'SUBTOTAL $', value: Number(data.subtotal || 0).toFixed(2), bg: [232, 232, 232] },
-            { label: 'DESCUENTO $', value: Number(data.discount || 0).toFixed(2), bg: [224, 224, 224] },
-            { label: 'TOTAL USD', value: Number(data.total || 0).toFixed(2), bg: [204, 204, 204] },
-            { label: 'PAGADO $', value: Number(data.paidAmount || 0).toFixed(2), bg: [252, 240, 204] },
-            { label: 'SALDO $', value: Number(data.balanceAmount || 0).toFixed(2), bg: [207, 236, 244] },
+            { label: 'SUBTOTAL Bs', value: Number(data.subtotal || 0).toFixed(2), bg: [232, 232, 232] },
+            { label: 'DESCUENTO Bs', value: Number(data.discount || 0).toFixed(2), bg: [224, 224, 224] },
+            { label: 'TOTAL Bs', value: Number(data.total || 0).toFixed(2), bg: [204, 204, 204] },
+            { label: 'PAGADO Bs', value: Number(data.paidAmount || 0).toFixed(2), bg: [252, 240, 204] },
+            { label: 'SALDO Bs', value: Number(data.balanceAmount || 0).toFixed(2), bg: [207, 236, 244] },
         ];
         totalsRows.forEach((tr, i) => {
             const ry = totalsY + i * rowH;
@@ -316,7 +316,7 @@ window.MontanoPdf = (() => {
         doc.setFont('helvetica', 'bold');
         doc.setFontSize(7.8);
         doc.setTextColor(20, 20, 20);
-        const sonLines = doc.splitTextToSize(`SON: ${numeroALetrasDolares(data.total)}`, 110);
+        const sonLines = doc.splitTextToSize(`SON: ${numeroALetrasBolivianos(data.total)}`, 110);
         doc.text(sonLines, marginX, leftMetaY);
 
         let metaY = leftMetaY + Math.max(sonLines.length * 3.8, 5) + 2;
@@ -414,7 +414,7 @@ window.MontanoPdf = (() => {
                 await navigator.share({
                     files: [file],
                     title: `Cotización N° ${data.quoteNumber}`,
-                    text: `Cotización N° ${data.quoteNumber} - MONTAÑO TRACTOR PARTES Y SERVICIOS ($${Number(data.total || 0).toFixed(2)} USD)`,
+                    text: `Cotización N° ${data.quoteNumber} - MONTAÑO TRACTOR PARTES Y SERVICIOS (Bs ${Number(data.total || 0).toFixed(2)})`,
                 });
                 return { mode: 'native_share', filename: name };
             } catch (e) {
@@ -433,7 +433,7 @@ window.MontanoPdf = (() => {
 
         const clean = String(phone || '').replace(/\D/g, '');
         const target = clean.length === 8 ? `591${clean}` : clean;
-        const msg = encodeURIComponent(`Estimado(a) ${data.customerName || 'Cliente'}, adjunto la Cotización N° ${data.quoteNumber} en formato PDF (Total: $${Number(data.total || 0).toFixed(2)} USD).`);
+        const msg = encodeURIComponent(`Estimado(a) ${data.customerName || 'Cliente'}, adjunto la Cotización N° ${data.quoteNumber} en formato PDF (Total: Bs ${Number(data.total || 0).toFixed(2)}).`);
         const waUrl = target ? `https://wa.me/${target}?text=${msg}` : `https://wa.me/?text=${msg}`;
         const a = document.createElement('a');
         a.href = waUrl;
@@ -448,7 +448,8 @@ window.MontanoPdf = (() => {
     return {
         BASE_RATE,
         DEFAULTS,
-        numeroALetrasDolares,
+        numeroALetrasBolivianos,
+        numeroALetrasDolares: numeroALetrasBolivianos,
         computeRateAdjustedPrice,
         preloadAssets,
         download,

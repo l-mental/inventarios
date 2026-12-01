@@ -10,11 +10,14 @@ return new class extends Migration {
         Schema::create('customers', function (Blueprint $table) {
             $table->id();
             $table->string('name');
+            $table->string('ci_nit')->nullable()->index();
+            $table->string('ci_extra')->nullable();
             $table->string('email')->nullable()->unique();
             $table->string('phone')->nullable();
             $table->string('address')->nullable();
             $table->integer('points')->default(0);
             $table->decimal('credit_balance', 12, 2)->default(0);
+            $table->string('registered_at')->nullable();
             $table->timestamps();
         });
 

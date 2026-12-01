@@ -92,7 +92,10 @@ class DemoOperationsSeeder extends Seeder
             $camisa = Product::where('barcode', '51-09415-000')->first() ?? Product::first();
             $empaque = Product::where('barcode', '1017')->first() ?? Product::skip(1)->first();
             if ($camisa && $empaque) {
-                $subtotalQ = round($camisa->price * 4 + $empaque->price * 2, 2);
+                $rate = 6.96;
+                $pCamisaBs = round($camisa->price * $rate, 2);
+                $pEmpaqueBs = round($empaque->price * $rate, 2);
+                $subtotalQ = round($pCamisaBs * 4 + $pEmpaqueBs * 2, 2);
                 $q = Quotation::create([
                     'quote_number' => '11001',
                     'user_id' => $admin->id,
@@ -107,14 +110,14 @@ class DemoOperationsSeeder extends Seeder
                     'sale_condition' => 'Stock',
                     'validity_label' => '7 días',
                     'observations' => 'Proforma overhaul motor tractor agrícola',
-                    'exchange_rate' => 6.96,
-                    'currency_mode' => 'USD',
+                    'exchange_rate' => $rate,
+                    'currency_mode' => 'BOB',
                     'subtotal' => $subtotalQ,
                     'discount_amount' => 0,
                     'paid_amount' => 0,
                     'total' => $subtotalQ,
                     'valid_until' => now()->addDays(7)->toDateString(),
-                    'notes' => 'Proforma inicial USD',
+                    'notes' => 'Proforma inicial en Bolivianos (Bs)',
                     'status' => 'PENDING',
                 ]);
                 QuotationDetail::create([
@@ -122,16 +125,16 @@ class DemoOperationsSeeder extends Seeder
                     'product_id' => $camisa->id,
                     'product_code' => $camisa->barcode,
                     'quantity' => 4,
-                    'unit_price' => $camisa->price,
-                    'subtotal' => round($camisa->price * 4, 2),
+                    'unit_price' => $pCamisaBs,
+                    'subtotal' => round($pCamisaBs * 4, 2),
                 ]);
                 QuotationDetail::create([
                     'quotation_id' => $q->id,
                     'product_id' => $empaque->id,
                     'product_code' => $empaque->barcode,
                     'quantity' => 2,
-                    'unit_price' => $empaque->price,
-                    'subtotal' => round($empaque->price * 2, 2),
+                    'unit_price' => $pEmpaqueBs,
+                    'subtotal' => round($pEmpaqueBs * 2, 2),
                 ]);
             }
         }

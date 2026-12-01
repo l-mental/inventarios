@@ -1,7 +1,7 @@
 <?php
 
 return [
-    'name' => env('APP_NAME', 'AgroPartes Tractores S.R.L.'),
+    'name' => env('APP_NAME', 'MONTAÑO TRACTOR PARTES Y SERVICIOS'),
     'env' => env('APP_ENV', 'production'),
     'debug' => (bool) env('APP_DEBUG', false),
     'url' => env('APP_URL', 'http://127.0.0.1:8000'),

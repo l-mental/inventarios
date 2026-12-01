@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AuditLog;
 use App\Models\Customer;
 use App\Models\Product;
+use App\Models\Quotation;
 use App\Models\Role;
 use App\Models\Sale;
 use App\Models\SystemSetting;
@@ -157,14 +158,15 @@ class UserAuditSettingsController extends Controller
 
         $payload = [
             'exported_at' => now()->toIso8601String(),
-            'system' => 'AgroPartes Tractores S.R.L. (Laravel 11)',
+            'system' => 'MONTAÑO TRACTOR PARTES Y SERVICIOS (Laravel 11)',
             'products' => Product::all(),
             'customers' => Customer::all(),
+            'quotations' => Quotation::with('details')->get(),
             'sales' => Sale::with('details')->get(),
             'settings' => SystemSetting::getMap(),
         ];
 
-        $filename = 'agropartes_backup_' . now()->format('Y-m-d') . '.json';
+        $filename = 'montano_tractor_backup_' . now()->format('Y-m-d') . '.json';
         return response()->json($payload)
             ->header('Content-Disposition', "attachment; filename=\"{$filename}\"");
     }

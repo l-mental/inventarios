@@ -221,6 +221,10 @@ try { db.exec("ALTER TABLE sales ADD COLUMN cancelled_by TEXT"); } catch (e) {}
 
 try { db.exec("ALTER TABLE customers ADD COLUMN points INTEGER DEFAULT 0"); } catch (e) {}
 try { db.exec("ALTER TABLE customers ADD COLUMN credit_balance REAL DEFAULT 0"); } catch (e) {}
+try { db.exec("ALTER TABLE customers ADD COLUMN ci_nit TEXT DEFAULT ''"); } catch (e) {}
+try { db.exec("ALTER TABLE customers ADD COLUMN ci_extra TEXT DEFAULT ''"); } catch (e) {}
+try { db.exec("ALTER TABLE customers ADD COLUMN registered_at TEXT"); } catch (e) {}
+try { db.exec("ALTER TABLE customers ADD COLUMN updated_at DATETIME"); } catch (e) {}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS branch_transfers (
@@ -859,11 +863,20 @@ async function startServer() {
   });
 
   app.post('/api/customers', authenticateToken, isAdmin, (req: any, res) => {
-    const { name, email, phone, address } = req.body;
-    console.log('Creating customer:', { name, email });
+    const { name, email, phone, address, ci_nit, ci_extra, registered_at } = req.body;
+    console.log('Creating customer:', { name, email, ci_nit });
     try {
-      const result = db.prepare('INSERT INTO customers (name, email, phone, address) VALUES (?, ?, ?, ?)')
-        .run(name, email || null, phone || null, address || null);
+      const result = db.prepare(
+        'INSERT INTO customers (name, ci_nit, ci_extra, email, phone, address, registered_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)'
+      ).run(
+        String(name || '').trim(),
+        String(ci_nit || '').trim(),
+        String(ci_extra || '').trim(),
+        email || null,
+        phone || null,
+        address || null,
+        registered_at || new Date().toISOString().slice(0, 10)
+      );
       logAudit(req.user.id, 'CREATE', 'CUSTOMER', Number(result.lastInsertRowid), `Cliente creado: ${name}`);
       res.json({ id: result.lastInsertRowid });
     } catch (error: any) {
@@ -876,10 +889,20 @@ async function startServer() {
   });
 
   app.put('/api/customers/:id', authenticateToken, isAdmin, (req: any, res) => {
-    const { name, email, phone, address } = req.body;
+    const { name, email, phone, address, ci_nit, ci_extra, registered_at } = req.body;
     try {
-      db.prepare('UPDATE customers SET name = ?, email = ?, phone = ?, address = ? WHERE id = ?')
-        .run(name, email || null, phone || null, address || null, req.params.id);
+      db.prepare(
+        'UPDATE customers SET name = ?, ci_nit = ?, ci_extra = ?, email = ?, phone = ?, address = ?, registered_at = COALESCE(?, registered_at), updated_at = CURRENT_TIMESTAMP WHERE id = ?'
+      ).run(
+        String(name || '').trim(),
+        String(ci_nit || '').trim(),
+        String(ci_extra || '').trim(),
+        email || null,
+        phone || null,
+        address || null,
+        registered_at || null,
+        req.params.id
+      );
       logAudit(req.user.id, 'UPDATE', 'CUSTOMER', Number(req.params.id), `Cliente actualizado: ${name}`);
       res.json({ success: true });
     } catch (error: any) {
@@ -888,6 +911,106 @@ async function startServer() {
         return res.status(400).json({ error: 'Ya existe otro cliente registrado con este correo electrónico.' });
       }
       res.status(400).json({ error: error.message });
+    }
+  });
+
+  app.post('/api/customers/bulk-import', authenticateToken, isAdmin, (req: any, res) => {
+    const { items, mode = 'upsert', clearFirst = false } = req.body || {};
+    if (!Array.isArray(items)) {
+      return res.status(400).json({ error: 'Se esperaba un arreglo de clientes en items.' });
+    }
+
+    try {
+      const findByCi = db.prepare("SELECT id FROM customers WHERE ci_nit = ? AND ci_nit != '' LIMIT 1");
+      const findByNameAndPhone = db.prepare('SELECT id FROM customers WHERE UPPER(TRIM(name)) = UPPER(?) AND COALESCE(TRIM(phone), "") = ? LIMIT 1');
+      const findByName = db.prepare('SELECT id FROM customers WHERE UPPER(TRIM(name)) = UPPER(?) LIMIT 1');
+
+      const insertStmt = db.prepare(`
+        INSERT INTO customers (name, ci_nit, ci_extra, email, phone, address, registered_at, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), COALESCE(?, CURRENT_TIMESTAMP))
+      `);
+      const updateStmt = db.prepare(`
+        UPDATE customers
+        SET name = ?, ci_nit = ?, ci_extra = ?, email = COALESCE(?, email), phone = ?, address = ?,
+            registered_at = COALESCE(?, registered_at), updated_at = COALESCE(?, CURRENT_TIMESTAMP)
+        WHERE id = ?
+      `);
+
+      let inserted = 0;
+      let updated = 0;
+      let skipped = 0;
+
+      const runBatch = db.transaction((batch: any[]) => {
+        if (clearFirst && mode === 'replace_all') {
+          db.prepare('DELETE FROM customers WHERE id NOT IN (SELECT DISTINCT customer_id FROM sales WHERE customer_id IS NOT NULL) AND id NOT IN (SELECT DISTINCT customer_id FROM quotations WHERE customer_id IS NOT NULL)').run();
+        }
+
+        for (const item of batch) {
+          const cleanName = String(item?.name || '').trim();
+          if (!cleanName) {
+            skipped++;
+            continue;
+          }
+
+          const cleanCi = String(item?.ci_nit || '').trim();
+          const cleanCiExtra = String(item?.ci_extra || '').trim();
+          const cleanPhone = String(item?.phone || '').trim();
+          const cleanAddress = String(item?.address || '').trim();
+          const cleanEmail = String(item?.email || '').trim() || null;
+          const regDate = String(item?.registered_at || '').trim() || null;
+          const updDate = String(item?.updated_at || '').trim() || null;
+
+          let existing: { id: number } | undefined;
+          if (cleanCi) {
+            existing = findByCi.get(cleanCi) as { id: number } | undefined;
+          }
+          if (!existing && cleanPhone) {
+            existing = findByNameAndPhone.get(cleanName, cleanPhone) as { id: number } | undefined;
+          }
+          if (!existing) {
+            existing = findByName.get(cleanName) as { id: number } | undefined;
+          }
+
+          if (existing) {
+            if (mode === 'insert_only') {
+              skipped++;
+              continue;
+            }
+            updateStmt.run(
+              cleanName,
+              cleanCi,
+              cleanCiExtra,
+              cleanEmail,
+              cleanPhone || null,
+              cleanAddress || null,
+              regDate,
+              updDate,
+              existing.id
+            );
+            updated++;
+          } else {
+            insertStmt.run(
+              cleanName,
+              cleanCi,
+              cleanCiExtra,
+              cleanEmail,
+              cleanPhone || null,
+              cleanAddress || null,
+              regDate,
+              regDate,
+              updDate
+            );
+            inserted++;
+          }
+        }
+      });
+
+      runBatch(items);
+      logAudit(req.user.id, 'BULK_IMPORT', 'CUSTOMER', 0, `Importación masiva de clientes: ${inserted} nuevos, ${updated} actualizados, ${skipped} omitidos`);
+      res.json({ success: true, inserted, updated, skipped });
+    } catch (error: any) {
+      console.error('Error bulk importing customers:', error);
+      res.status(500).json({ error: error.message });
     }
   });
 
